@@ -1,0 +1,112 @@
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+build/
+dist/
+*.egg-info/
+.eggs/
+pip-wheel-metadata/
+*.egg
+
+# ===== Entornos virtuales =====
+# Nota: .python-version NO se ignora para poder versionarlo si se decide usarlo (PT-01).
+.venv/
+venv/
+env/
+ENV/
+
+# ===== Variables de entorno =====
+.env
+.env.*
+!.env.example
+.envrc
+
+# ===== Credenciales y claves privadas =====
+# Los certificados públicos (*.crt, *.cer) no se ignoran.
+# Los *.pem se ignoran por defecto porque suelen contener claves privadas;
+# un certificado público en PEM se versiona dentro de certs/public/.
+*.pem
+!certs/public/*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+id_rsa*
+id_ed25519*
+secrets/
+.secrets/
+credentials*.json
+service-account*.json
+*-sa-key*.json
+gcp-key*.json
+application_default_credentials.json
+client_secret*.json
+# Archivo de credenciales que genera google-github-actions/auth en el workspace
+gha-creds-*.json
+*.tfvars
+!*.tfvars.example
+
+# ===== Bases de datos y volcados locales =====
+# Los volcados pueden contener datos reales. Los datos semilla para reproducir
+# el proyecto se versionan como migraciones o scripts (.sql/.py), no como volcados.
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.sql.gz
+.docker-data/
+pgdata/
+
+# ===== Pruebas y cobertura =====
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.tox/
+.nox/
+.hypothesis/
+
+# ===== Cachés de herramientas =====
+.mypy_cache/
+.ruff_cache/
+.dmypy.json
+.pyre/
+.cache/
+
+# ===== Jupyter =====
+.ipynb_checkpoints/
+
+# ===== Frontend / Node (si se usan herramientas) =====
+node_modules/
+npm-debug.log*
+
+# ===== Docker: configuración personal =====
+docker-compose.override.yml
+
+# ===== Terraform: estado local =====
+.terraform/
+*.tfstate
+*.tfstate.*
+
+# ===== Logs =====
+*.log
+logs/
+
+# ===== IDE y editores =====
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+*~
+
+# ===== Sistema operativo =====
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ===== Claude Code: configuración local personal =====
+.claude/settings.local.json

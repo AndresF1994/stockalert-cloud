@@ -1,0 +1,17 @@
+[project]
+name = "stockalert-cloud"
+version = "0.1.0"
+description = "Gestión de inventarios farmacéuticos multi-sede (proyecto académico)."
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = [
+    # Aviso de Starlette sobre httpx en TestClient (no afecta a las pruebas).
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+]
+markers = [
+    "concurrencia: pruebas con varias conexiones simultáneas a PostgreSQL",
+]

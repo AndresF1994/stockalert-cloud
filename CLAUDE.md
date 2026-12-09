@@ -4,7 +4,7 @@ Guía para Claude Code y para cualquier persona que contribuya al repositorio.
 Proyecto académico de Maestría en Computación en la Nube: aplicación web para
 administrar el inventario farmacéutico de **tres droguerías de una misma cadena**.
 
-- Alcance, exclusiones, fases y registro de decisiones pendientes:
+- Alcance, exclusiones, fases y matriz de decisiones (§8):
   [docs/01-alcance.md](docs/01-alcance.md).
 - Este archivo distingue tres estados. Respétalos al proponer o implementar:
   - **[APROBADO]**: acordado por el equipo. Es obligatorio.
@@ -90,8 +90,7 @@ caches, frameworks de frontend) sin aprobación.
 
 ### Pendientes [PENDIENTE]
 - Versión de Python y uso de `.python-version` (PT-01).
-- Estrategia de bloqueo para reservas (PT-02).
-- Forma de ejecutar el publicador del outbox (PT-03).
+- Forma de ejecutar el publicador del outbox y el consumidor de alertas (PT-03).
 - Infraestructura como código (PT-05).
 - Forma de disparar el despliegue (PT-09).
 
@@ -117,6 +116,25 @@ caches, frameworks de frontend) sin aprobación.
 - **Alertas automáticas** por stock mínimo y vencimiento.
 - Las **operaciones de riesgo** incluyen pruebas de concurrencia e idempotencia.
 
+### Reservas entre sedes [APROBADO, PN-01]
+Detalle y criterios de aceptación R1–R10 en `docs/01-alcance.md` §2.1 y §7.
+- Sin traslados físicos: el cliente recoge en la sede que tiene el medicamento
+  (sede de recogida).
+- Vigencia de **24 horas** desde la creación.
+- Estados `ACTIVA`, `COMPLETADA`, `CANCELADA`, `EXPIRADA`. Solo `ACTIVA` admite
+  transiciones; los demás son finales.
+- Crear una reserva **aparta** unidades (R + q) sin tocar la existencia física.
+  Entregar descuenta la física y libera lo reservado (F − q, R − q). Cancelar o
+  expirar libera (R − q). Invariantes: 0 ≤ R ≤ F, disponible = F − R ≥ 0.
+- **Todo o nada**: sin reservas ni entregas parciales.
+- Una reserva puede repartirse entre **varios lotes válidos de la misma sede**.
+- Entrega: solo un operador autorizado de la **sede de recogida**.
+  Cancelación: un operador autorizado de la **sede solicitante o de recogida**.
+- Cada reserva tiene un **código único**; **no se guardan datos personales del
+  cliente**.
+- Lotes vencidos o bloqueados **no se reservan ni se entregan**.
+- Concurrencia con transacciones PostgreSQL; operaciones idempotentes.
+
 ### Propuestas técnicas [PROPUESTA]
 - Separación lógica de sedes mediante `sede_id` en las tablas de inventario.
 - Movimientos **inmutables** (append-only): las correcciones se registran como un
@@ -126,8 +144,6 @@ caches, frameworks de frontend) sin aprobación.
 - Idempotencia mediante la cabecera `Idempotency-Key` en las operaciones que
   modifican stock.
 - Consumidores de Pub/Sub idempotentes (entrega *at-least-once*).
-- Job de alertas disparado por Cloud Scheduler, independiente de la actividad de
-  los usuarios.
 - Capas del backend:
   ```
   api (routers FastAPI, esquemas, dependencias de auth)
@@ -139,22 +155,100 @@ caches, frameworks de frontend) sin aprobación.
   Routers sin lógica de negocio ni SQL; configuración por variables de entorno.
 - Fechas y horas como `timestamptz` en UTC; vencimientos como `date`.
 
+### Decisiones de dominio y concurrencia [APROBADO 2026-12-08]
+Texto completo, justificación y repercusión en el modelo: `docs/01-alcance.md`
+§8.1. Resumen obligatorio:
+- **PN-01.A Bloqueo de lote:** siempre permitido. En la misma transacción
+  cancela las reservas `ACTIVA` con asignaciones en esa (sede, lote), con motivo
+  `LOTE_BLOQUEADO` y referencia al registro del bloqueo.
+- **PN-01.B Vigencia:** un lote solo es reservable si sigue vigente al expirar la
+  reserva; la entrega vuelve a validarlo.
+- **PN-01.C Expiración:** una tarea periódica (Cloud Scheduler) expira las
+  reservas vencidas. Toda transición bloquea según PT-02, exige estado `ACTIVA` y
+  usa el reloj de la base de datos; si la reserva ya venció, la misma
+  transacción la expira y rechaza la operación.
+- **PN-01.D / PN-01.E:**
+  - crea la reserva un operador de la sede solicitante, sobre otra sede;
+  - una presentación por reserva;
+  - sin prórroga;
+  - sin sustitución de lote.
+- **PN-03 Alertas:**
+  - mínimo por (sede, presentación), comparado con la cantidad disponible
+    vendible;
+  - stock mínimo evaluado por eventos del outbox (consumidor de Pub/Sub);
+  - conciliación periódica con Cloud Scheduler, que también genera los avisos
+    de vencimiento;
+  - una sola alerta abierta por objeto y tipo; procesamiento idempotente.
+- **PN-04 Lotes:** FEFO automático en reservas. En salidas manuales, el operador
+  indica el lote real y el sistema sugiere el FEFO.
+- **PN-05 Cantidades:** enteras positivas en la unidad de cada presentación; sin
+  venta fraccionada.
+- **PN-06 Vencimiento:**
+  - vencido desde las 00:00 de su fecha, en la zona horaria única de la cadena;
+  - fecha completa obligatoria;
+  - **nunca deducir el día** de etiquetas que solo indican mes y año.
+- **PN-07 Lote:**
+  - identidad (presentación, fabricante, número);
+  - un mismo lote con otra fecha de vencimiento se rechaza y se registra; solo
+    el administrador lo corrige, con auditoría;
+  - existencias y bloqueo por (sede, lote).
+- **PN-08 Ajustes:**
+  - motivo obligatorio de una lista cerrada, sin flujo de aprobación;
+  - una pérdida que afecta unidades reservadas se registra como un *ajuste con
+    liberación*: el operador elige qué reservas cancelar (motivo
+    `PERDIDA_INVENTARIO`, vinculadas al ajuste) y todo se aplica en una sola
+    transacción;
+  - si lo cancelado no basta para mantener R ≤ F, se rechaza todo.
+- **PN-09 Regulatorio:** indicadores en el catálogo. Los medicamentos de
+  **control especial** quedan fuera de entradas, salidas, ajustes y reservas.
+- **PT-02 Concurrencia:**
+  - `SELECT … FOR UPDATE` con orden global: **existencias y después reservas**,
+    ambas por identificador;
+  - `READ COMMITTED`;
+  - F y R como columnas con restricciones (F ≥ 0, 0 ≤ R ≤ F);
+  - `lock_timeout` y un reintento acotado ante interbloqueo;
+  - prueba de conciliación entre R y las asignaciones activas.
+
+### Reglas de cierre de la fase 1 [APROBADO 2026-12-08]
+Detalle en `docs/01-alcance.md` §8.7.
+- **PN-13 Presentaciones inactivas:**
+  - no se venden ni se entregan mediante reservas;
+  - no se desactivan mientras tengan reservas `ACTIVA` (comprobación
+    transaccional);
+  - desactivar no elimina existencias, movimientos ni historial.
+- **PN-08.P1 Ajustes sobre existencias no vendibles** (lote vencido o bloqueado,
+  presentación inactiva):
+  - solo ajustes **negativos**, con motivo obligatorio y auditoría;
+  - nunca cantidades negativas; si afectan reservas, ajuste con liberación
+    (PN-08);
+  - no habilitan ventas ni reservas. Control especial sigue excluido.
+- **PN-09.P1, cadena de frío:**
+  - excluida de ventas comerciales y de nuevas reservas;
+  - visible en consultas administrativas, con `disponible_para_venta` = 0;
+  - disponibilidad y FEFO respetan la exclusión;
+  - sin controles de temperatura simulados ni afirmaciones de cumplimiento.
+
 ### Pendientes; no asumir [PENDIENTE]
-- **Ciclo de vida de la reserva**: estados, expiración, efecto de confirmarla,
-  quién la crea o aprueba, y por tanto la fórmula de "cantidad disponible"
-  (PN-01).
-- **Criterio de asignación de lotes** (FEFO u otro) (PN-04).
-- **Unidad de cantidad** y si se permite fraccionar (PN-05).
-- **Regla exacta de vencimiento**: día de corte y zona horaria (PN-06).
-- **Identidad y unicidad del lote** (PN-07).
-- **Mecanismo de bloqueo**: `SELECT … FOR UPDATE`, actualización condicional
-  atómica u otro (PT-02).
+- **Valores de parámetros** (`docs/01-alcance.md` §8.5):
+  - zona horaria de la cadena;
+  - días de anticipación del aviso de vencimiento;
+  - frecuencia de la conciliación;
+  - intervalo de la tarea de expiración;
+  - responsable de las fechas con solo mes y año.
+- **PN-09.P1 (venta bajo fórmula):** si se operan esos medicamentos. La parte
+  de cadena de frío ya está aprobada.
+- **PN-02.P1:** permisos por operación que PN-02 no define: bloqueo y desbloqueo
+  de lotes, catálogo y umbrales.
+- **PN-10, PN-11 y PN-12**, y las decisiones técnicas PT-01 y PT-03 a PT-09
+  (`docs/01-alcance.md` §8.3).
 
 ## 5. Seguridad [APROBADO salvo indicación]
 
 - **Identity Platform autentica; la API autoriza** mediante roles (`administrador`,
   `operador`) y **permisos por sede**. La API valida el token en cada petición.
 - **No almacenar contraseñas** (ni sus hashes) de empleados en PostgreSQL.
+- **No almacenar datos personales de clientes** en el MVP; las reservas se
+  identifican por un código único.
 - **Nunca** subir a GitHub credenciales, llaves de cuentas de servicio, tokens,
   archivos `.env`, cadenas de conexión reales ni cualquier otro secreto. El
   repositorio se trata como **público**.
@@ -165,9 +259,18 @@ caches, frameworks de frontend) sin aprobación.
 - IAM con mínimo privilegio y cuentas de servicio por componente [PROPUESTA].
 - Validar toda entrada; SQL siempre parametrizado mediante SQLAlchemy.
 - No registrar tokens ni secretos en logs.
-- **Permisos específicos de cada rol [PENDIENTE, PN-02]**: si un operador puede
-  tener varias sedes, si el administrador es global o por sede, quién hace ajustes
-  o desbloquea lotes, y el alcance de la consulta a otras sedes.
+- **Permisos de reservas [APROBADO]**: entrega solo por operador autorizado de la
+  sede de recogida; cancelación por operador autorizado de la sede solicitante o
+  de recogida.
+- **Permisos por rol [APROBADO, PN-02]:**
+  - **Administrador global** (todas las sedes).
+  - **Operador vinculado a exactamente una sede** en el MVP.
+  - Las asignaciones usuario–sede–rol se guardan en PostgreSQL, vinculadas al
+    `uid` de Identity Platform.
+  - **El backend verifica rol y sede en cada petición**; el frontend solo oculta
+    opciones.
+  - Pendiente: quién puede bloquear o desbloquear lotes y quién administra el
+    catálogo y los umbrales (`docs/01-alcance.md` §8.5, PN-02.P1).
 
 ## 6. Pruebas
 
@@ -178,6 +281,8 @@ caches, frameworks de frontend) sin aprobación.
   - **Idempotencia**: repetir la misma operación no duplica su efecto.
 - Pruebas de las reglas: lote vencido, lote bloqueado, cantidad insuficiente,
   sede no autorizada.
+- Las reservas deben cubrir los criterios R1–R10 de `docs/01-alcance.md` §7,
+  incluidas las carreras entre entrega, cancelación y expiración.
 - Ninguna funcionalidad está terminada sin pruebas ejecutadas (sección 2).
 
 ### Propuesta [PROPUESTA]

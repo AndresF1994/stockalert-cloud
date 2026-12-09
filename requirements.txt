@@ -1,0 +1,10 @@
+# Dependencias de ejecución (versiones fijadas para reproducibilidad).
+fastapi==0.165.2
+uvicorn[standard]==0.56.0
+SQLAlchemy==2.1.10
+psycopg[binary]==3.3.10
+alembic==1.20.1
+pydantic==2.14.4
+pydantic-settings==2.16.4
+# Base de datos de zonas horarias IANA (Windows no la incluye).
+tzdata==2026.6

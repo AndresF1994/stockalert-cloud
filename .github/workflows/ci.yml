@@ -1,0 +1,116 @@
+# Integración continua de StockAlert Cloud.
+# Ejecuta migraciones y pruebas contra un PostgreSQL 16 efímero del propio runner.
+# No usa secretos ni se conecta a ninguna base de desarrollo o producción.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+    # Por defecto GitHub también ejecuta en PR en borrador; ready_for_review
+    # vuelve a validar al marcarlo como listo.
+    types: [opened, synchronize, reopened, ready_for_review]
+
+# Mínimo privilegio: solo lectura del código.
+permissions:
+  contents: read
+
+# Una sola ejecución por PR: un push nuevo cancela la anterior.
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pruebas:
+    name: Migraciones y pruebas (Python 3.12, PostgreSQL 16)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        # Credenciales FICTICIAS y efímeras: el contenedor solo existe durante
+        # este job y solo es accesible desde el runner. No son secretos.
+        env:
+          POSTGRES_USER: stockalert_ci
+          POSTGRES_PASSWORD: ci-efimera-no-secreta
+          POSTGRES_DB: stockalert_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U stockalert_ci -d stockalert_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGUSER: stockalert_ci
+      PGPASSWORD: ci-efimera-no-secreta
+      # Valores de prueba; no son decisiones de configuración (PN-06.P1 pendiente).
+      CHAIN_TIMEZONE: America/Bogota
+      ENVIRONMENT: test
+      AUTH_MODE: dev
+      PYTHONUNBUFFERED: "1"
+
+    steps:
+      - name: Obtener el código
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Preparar bases de datos de CI
+        # stockalert_test (creada por el servicio): suite de pytest.
+        # stockalert_migraciones_test: verificación independiente de Alembic.
+        run: |
+          python - <<'EOF'
+          import os
+          import psycopg
+
+          conninfo = (f"host={os.environ['PGHOST']} port={os.environ['PGPORT']} "
+                      f"user={os.environ['PGUSER']} password={os.environ['PGPASSWORD']} dbname=postgres")
+          with psycopg.connect(conninfo, autocommit=True) as conexion:
+              print(conexion.execute("SELECT version()").fetchone()[0])
+              conexion.execute("CREATE DATABASE stockalert_migraciones_test")
+          EOF
+          base="postgresql+psycopg://${PGUSER}:${PGPASSWORD}@${PGHOST}:${PGPORT}"
+          echo "TEST_DATABASE_URL=${base}/stockalert_test" >> "$GITHUB_ENV"
+          echo "MIGRACIONES_DATABASE_URL=${base}/stockalert_migraciones_test" >> "$GITHUB_ENV"
+
+      - name: Verificar migraciones de Alembic frente a los modelos
+        run: |
+          # alembic/env.py toma DATABASE_URL; aquí apunta a la base de CI.
+          export DATABASE_URL="$MIGRACIONES_DATABASE_URL"
+          python -m alembic upgrade head
+          python -m alembic check
+          python -m alembic downgrade base
+          python -m alembic upgrade head
+          python -m alembic current
+
+      - name: Ejecutar pruebas (incluidas concurrencia e idempotencia)
+        run: |
+          # Cualquier lectura accidental de la configuración apunta también a CI.
+          export DATABASE_URL="$TEST_DATABASE_URL"
+          python -m pytest -p no:cacheprovider --junitxml=reporte-pruebas.xml
+
+      - name: Conservar el reporte de pruebas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reporte-pruebas
+          path: reporte-pruebas.xml
+          retention-days: 7

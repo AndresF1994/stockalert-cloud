@@ -1,0 +1,7 @@
+-r requirements.txt
+# Pruebas
+pytest==9.2.0
+httpx==0.29.0
+# PostgreSQL embebido para desarrollo y pruebas sin Docker (binarios oficiales
+# de PostgreSQL 16 empaquetados; solo uso local, nunca en producción).
+pgserver==0.1.4

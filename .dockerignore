@@ -1,0 +1,17 @@
+# Nada de secretos ni artefactos locales en el contexto de construcción.
+.env
+.env.*
+!.env.example
+.git/
+.venv/
+venv/
+.pgdata/
+pgdata/
+**/__pycache__/
+.pytest_cache/
+tests/
+docs/
+*.pem
+*.key
+credentials*.json
+service-account*.json

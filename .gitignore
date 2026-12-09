@@ -58,6 +58,7 @@ gha-creds-*.json
 *.sql.gz
 .docker-data/
 pgdata/
+.pgdata/
 
 # ===== Pruebas y cobertura =====
 .pytest_cache/
@@ -110,3 +111,6 @@ desktop.ini
 
 # ===== Claude Code: configuración local personal =====
 .claude/settings.local.json
+
+# ===== Reportes de CI =====
+reporte-pruebas.xml

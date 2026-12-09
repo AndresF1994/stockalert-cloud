@@ -58,6 +58,7 @@ gha-creds-*.json
 *.sql.gz
 .docker-data/
 pgdata/
+.pgdata/
 
 # ===== Pruebas y cobertura =====
 .pytest_cache/

@@ -6,9 +6,10 @@
 propuestas pendientes de validación, marcadas en cada sección.
 
 Convención:
-- **Confirmado**: acordado por el equipo.
+- **Confirmado / Aprobado**: acordado por el equipo.
 - **Propuesta**: sugerencia aún no validada.
-- **PN-xx / PT-xx**: decisión pendiente, de negocio o técnica (sección 8).
+- **PN-xx / PT-xx**: identificador de una decisión de negocio (PN) o técnica
+  (PT). Su estado (APROBADO o PENDIENTE) figura en la matriz de la sección 8.
 
 ## 1. Propósito
 
@@ -48,21 +49,70 @@ sobre servicios gestionados de Google Cloud.
 
 ### Roles confirmados
 - **Administrador** y **Operador**, con permisos evaluados **por sede**.
-- Los permisos concretos de cada rol están **pendientes** (PN-02).
+- Permisos concretos aprobados en PN-02 (sección 8.1): **administrador global**;
+  **operador vinculado a una sola sede**; el backend verifica rol y sede en cada
+  petición.
 
-## 3. Propuestas pendientes de validación
+### 2.1 Reservas entre sedes — reglas aprobadas (PN-01)
 
-Ninguna de estas propuestas se implementa hasta que se apruebe.
+**Escenario:** un cliente pregunta por un medicamento en una sede donde no está
+disponible. Un operador consulta las otras sedes y crea una reserva en la sede
+que sí lo tiene. El cliente recoge el medicamento allí.
 
-| Tema | Propuesta | Decisión |
+**Aprobado por el equipo (2026-12-08):**
+
+1. **Sin traslados físicos.** El cliente recoge el medicamento en la sede donde
+   está disponible (sede de recogida).
+2. **Vigencia de 24 horas** desde la creación de la reserva.
+3. **Estados:** `ACTIVA`, `COMPLETADA`, `CANCELADA` y `EXPIRADA`. `ACTIVA` es el
+   único estado no final; las transiciones solo parten de `ACTIVA`.
+4. La reserva **aparta** existencias **sin descontar la cantidad física**.
+5. La **entrega** descuenta la existencia física y libera la cantidad reservada.
+6. La **cancelación** y la **expiración** liberan las unidades apartadas.
+7. **No se aceptan reservas ni entregas parciales** (todo o nada).
+8. Una reserva puede **asignarse a varios lotes válidos de la misma sede**.
+9. La **entrega** la confirma un operador autorizado de la **sede de recogida**.
+10. La **cancelación** la puede realizar un operador autorizado de la **sede
+    solicitante** o de la **sede de recogida**.
+11. Cada reserva tiene un **código único**. **No se almacenan datos personales
+    del cliente** en el MVP.
+12. **Los lotes vencidos o bloqueados no pueden reservarse ni entregarse.**
+13. La concurrencia se controla mediante **transacciones PostgreSQL** y
+    **operaciones idempotentes**.
+
+**Efecto sobre las cantidades** (por lote y sede; F = física, R = reservada,
+D = disponible = F − R, considerando solo lotes no vencidos ni bloqueados):
+
+| Transición | F | R | D |
+|---|---|---|---|
+| Crear (q) | = | +q | −q |
+| Entregar (q) | −q | −q | = |
+| Cancelar o expirar (q) | = | −q | +q |
+
+Invariantes: 0 ≤ R ≤ F y D ≥ 0 en todo momento.
+
+**Casos complementarios de PN-01** (aprobados el 2026-12-08; el detalle de cada
+uno está en la sección 8.1):
+
+| ID | Caso | Resolución aprobada |
 |---|---|---|
-| Permisos del administrador | Gestiona catálogo, asignación de roles por sede, umbrales, ajustes y desbloqueo de lotes | PN-02 |
-| Permisos del operador | Registra entradas y salidas de sus sedes, crea reservas, consulta otras sedes en solo lectura | PN-02 |
-| Ciclo de vida de reservas | Estados con confirmación, cancelación y expiración | PN-01 |
-| Asignación de lotes | FEFO (primero en vencer, primero en salir) | PN-04 |
-| Cantidades | Enteros en la unidad mínima de la presentación | PN-05 |
-| Alertas | Calculadas por un job periódico disparado por Cloud Scheduler | PN-03 |
-| Movimientos | Inmutables; las correcciones se registran como ajustes | Técnica (CLAUDE.md) |
+| PN-01.A | Bloqueo sobrevenido de un lote con reservas activas | El bloqueo cancela en la misma transacción las reservas activas afectadas (motivo `LOTE_BLOQUEADO`) |
+| PN-01.B | Lote que vence durante la vigencia de la reserva | Solo son reservables los lotes que siguen vigentes al expirar la reserva; la entrega vuelve a validar |
+| PN-01.C | Resolución transaccional de las expiraciones | Tarea periódica + comprobación en cada transición, con el orden de bloqueo de PT-02 |
+| PN-01.D | Permisos para crear la reserva | Un operador de la sede solicitante, sobre otra sede de recogida (PN-02) |
+| PN-01.E | Detalles de la reserva | Una presentación por reserva; solo entre sedes distintas; sin prórroga; sin sustitución de lote |
+
+## 3. Decisiones aprobadas y propuestas pendientes
+
+- Las decisiones PN-01 a PN-09 y PT-02 están **aprobadas** (2026-12-08); su
+  contenido está en la **matriz de la sección 8.1**.
+- Las reglas de cierre de la fase 1 (PN-13, PN-08.P1 y la parte de cadena de
+  frío de PN-09.P1) están **aprobadas** (2026-12-08); ver la sección 8.7.
+- Los parámetros sin valor definido están en la sección 8.5, y las demás
+  decisiones pendientes en la sección 8.3. Ninguna propuesta se implementa hasta
+  que se apruebe.
+- Las propuestas técnicas generales (por ejemplo, movimientos inmutables cuyas
+  correcciones se registran como ajustes) están en `CLAUDE.md` §4.
 
 ## 4. Requisitos no funcionales
 
@@ -70,6 +120,7 @@ Ninguna de estas propuestas se implementa hasta que se apruebe.
 - Consistencia transaccional en inventario y reservas (PostgreSQL).
 - Seguridad: sin contraseñas en la base de datos y sin secretos en el
   repositorio; secretos en Secret Manager; accesos con IAM.
+- Sin datos personales de clientes en el MVP.
 - Observabilidad con Cloud Logging y Cloud Monitoring.
 - Versiones, pruebas y despliegue apoyados en GitHub y GitHub Actions.
 - Pruebas de concurrencia e idempotencia en operaciones de riesgo.
@@ -85,12 +136,19 @@ Ninguna de estas propuestas se implementa hasta que se apruebe.
 - Facturación.
 - Historias clínicas.
 - Transferencias logísticas complejas.
+- Traslados físicos de mercancía entre sedes (aprobado con PN-01).
+- Datos personales de clientes (aprobado con PN-01).
+- Venta fraccionada, por ejemplo tabletas sueltas de un blíster (aprobado con
+  PN-05).
+- Operación de medicamentos de control especial: entradas, salidas, ajustes y
+  reservas se rechazan (aprobado con PN-09).
+- Venta y nuevas reservas de presentaciones con **cadena de frío** (aprobado
+  con PN-09.P1, sección 8.7). La situación de los de venta bajo fórmula sigue
+  pendiente (PN-09.P1).
 
 ### Sugeridas, pendientes de validación (PN-12)
 - Funciones clínicas o de pacientes en general (fórmulas médicas, datos de
   pacientes), como extensión de la exclusión de historias clínicas.
-- Traslado físico de mercancía tras una reserva (rutas, transporte, seguimiento
-  de envíos). Depende de PN-01.
 - Integración con proveedores, órdenes de compra o ERP externos.
 - Aplicación móvil nativa.
 - Multi-cadena / multi-tenant.
@@ -105,14 +163,14 @@ Ninguna de estas propuestas se implementa hasta que se apruebe.
 | **1. Núcleo de datos y API local** | Modelo e inventario en local | Docker (API + PostgreSQL), modelo SQLAlchemy, migraciones Alembic, catálogo, sedes, lotes y movimientos, con pruebas |
 | **2. Reservas y concurrencia** | Reservas seguras entre sedes | Reservas transaccionales e idempotentes; pruebas de concurrencia e idempotencia |
 | **3. Seguridad** | Autenticación y autorización | Integración con Identity Platform, roles por sede, auditoría (estrategia local: PT-08) |
-| **4. Eventos y alertas** | Procesamiento asíncrono confiable | Outbox, publicador a Pub/Sub, alertas con Cloud Scheduler |
+| **4. Eventos y alertas** | Procesamiento asíncrono confiable | Outbox, publicador a Pub/Sub, alertas con Pub/Sub y Cloud Scheduler (diseño según PN-03) |
 | **5. Frontend inicial** | Interfaz web | HTML/CSS/JS para inventario, movimientos, disponibilidad, reservas y alertas |
 | **6. Nube y CI/CD** | Despliegue en GCP | Cloud Run, Cloud SQL, Secret Manager, IAM, GitHub Actions, Logging y Monitoring |
 | **7. Cierre académico** | Evidencia y sustentación | Documento en seis apartados, diagramas, resultados de pruebas, demo |
 
 - Cada fase se aprueba antes de iniciar la siguiente.
 - La fase 1 no empieza hasta resolver las decisiones marcadas como bloqueantes
-  en la sección 8.
+  del modelo en la sección 8.
 - **Despliegue:** ningún despliegue en Cloud Run ni cambio en recursos de GCP se
   realiza sin autorización explícita del equipo, sea manual o mediante GitHub
   Actions. El mecanismo de disparo y aprobación está pendiente (PT-09).
@@ -121,7 +179,7 @@ Ninguna de estas propuestas se implementa hasta que se apruebe.
 
 1. Ninguna combinación de operaciones concurrentes produce cantidades disponibles
    negativas ni reservas por encima de lo disponible.
-2. Un lote vencido o bloqueado nunca es reservable.
+2. Un lote vencido o bloqueado nunca es reservable ni entregable.
 3. Cada cambio de inventario tiene un registro trazable asociado.
 4. Un usuario no puede realizar operaciones en una sede para la que no tiene
    permiso.
@@ -131,39 +189,184 @@ Ninguna de estas propuestas se implementa hasta que se apruebe.
    Run se realiza mediante el pipeline **solo tras autorización explícita**
    (PT-09).
 
-## 8. Registro de decisiones pendientes
+### Criterios de aceptación de reservas (aprobados con PN-01)
+- R1. Si D ≥ q en lotes válidos de la sede de recogida, crear una reserva de q la
+  deja `ACTIVA`, con F sin cambios, R + q y D − q, un código único y expiración
+  a las 24 horas de su creación.
+- R2. Si D < q, la reserva se rechaza sin modificar R en ningún lote (no hay
+  reservas parciales).
+- R3. Con D = 5, dos reservas simultáneas de 4 dan exactamente una exitosa y una
+  rechazada. Con D = 10 y 20 peticiones simultáneas de 1 unidad, se crean
+  exactamente 10 reservas.
+- R4. Una reserva puede repartirse entre varios lotes válidos de la misma sede;
+  la suma asignada es igual a q.
+- R5. Si los únicos lotes con existencias de la presentación en la sede de
+  recogida están vencidos o bloqueados, la reserva se rechaza sin modificar R
+  (caso concreto del criterio general 2).
+- R6. La entrega, confirmada por un operador autorizado de la sede de recogida,
+  produce F − q y R − q, registra una salida vinculada a la reserva y pasa la
+  reserva a `COMPLETADA`. No hay entregas parciales.
+- R7. La cancelación (sede solicitante o de recogida) y la expiración producen
+  R − q y D + q, con F sin cambios.
+- R8. Toda transición sobre una reserva `COMPLETADA`, `CANCELADA` o `EXPIRADA`
+  se rechaza sin efectos.
+- R9. Repetir una operación con la misma clave de idempotencia no duplica su
+  efecto; repetir la entrega no genera una segunda salida.
+- R10. La reserva no almacena datos personales del cliente.
 
-Columna **Bloquea BD**: indica si debe resolverse antes de diseñar la base de
-datos.
+## 8. Matriz de decisiones
 
-### De negocio (las decide el equipo, no el asistente)
-| ID | Decisión | Bloquea BD |
+El equipo aprobó el 2026-12-08 todas las decisiones de la matriz 8.1, tal como
+están redactadas. Los valores de parámetros que aún no se han definido figuran en
+la sección 8.5 y no deben asumirse.
+
+### 8.1 Matriz final
+
+| ID | Recomendación para revisión | Justificación | Riesgo | Repercusión en el modelo de datos | Estado |
+|---|---|---|---|---|---|
+| PN-01 | Las 13 reglas de la sección 2.1 | Aprobadas por el equipo el 2026-12-08 | — | Reserva (código único, sede solicitante, sede de recogida, presentación, cantidad, estado, creación, expiración y cierre); asignación reserva–lote; salida vinculada a la reserva | **APROBADO** (2026-12-08), con PN-01.A a PN-01.E |
+| PN-01.A | Bloquear un lote siempre está permitido. En la misma transacción se cancelan **todas** las reservas `ACTIVA` con asignaciones en esa existencia (sede, lote), con motivo `LOTE_BLOQUEADO` y referencia al registro del bloqueo | La seguridad sanitaria prevalece; la operación es atómica y trazable; reasignar a otro lote añadiría complejidad | Un cliente encuentra su reserva cancelada; el aviso depende de PN-10 | Registro de bloqueos y desbloqueos (quién, cuándo, motivo); motivo de cierre de la reserva y referencia a la operación que la causó | **APROBADO** (2026-12-08) |
+| PN-01.B | Un lote solo es reservable si sigue vigente (según PN-06) en el momento en que expirará la reserva. La entrega vuelve a validar la vigencia | Evita reservas que no podrán entregarse | Los lotes a punto de vencer no son reservables | Ninguna estructural; índice por fecha de vencimiento | **APROBADO** (2026-12-08) |
+| PN-01.C | Una tarea periódica (Cloud Scheduler, por ejemplo cada 5 minutos) expira las reservas vencidas. Toda transición (entrega, cancelación, expiración) bloquea en el orden de PT-02, exige estado `ACTIVA` y compara la hora límite con el reloj de la base de datos. Si la reserva ya venció, esa misma transacción la pasa a `EXPIRADA` y rechaza la operación solicitada | Solo una transición puede ganar, sin carreras entre entrega, cancelación y expiración; es idempotente | Las unidades quedan apartadas hasta un intervalo de la tarea después de la hora límite | Fecha de expiración indexada; quién cerró la reserva (usuario o sistema) | **APROBADO** (2026-12-08) |
+| PN-01.D | Se resuelve con PN-02: crea la reserva un operador cuya sede es la solicitante, sobre otra sede de recogida | Coherente con las reglas aprobadas 9 y 10 | — | Sede solicitante y sede de recogida en la reserva | **APROBADO** (2026-12-08) |
+| PN-01.E | Una presentación por reserva; solo entre sedes distintas; sin prórroga; sin sustitución de lote en la entrega | Cada punto elimina estados y validaciones | Varios códigos si el cliente pide varios productos; el lote físico puede diferir del asignado | La reserva tiene una sola presentación (sin líneas) | **APROBADO** (2026-12-08) |
+| PN-02 | **Administrador global**. **Operador vinculado a exactamente una sede** en el MVP. Las asignaciones usuario–sede–rol se guardan en PostgreSQL, vinculadas al `uid` de Identity Platform. El **backend verifica rol y sede en cada petición**; el frontend solo oculta opciones | Los permisos son auditables y cambian sin depender de que se renueve el token | El administrador concentra privilegios (se mitiga con auditoría); una consulta adicional por petición | Usuario (uid externo, sin contraseña); asignación usuario–sede–rol | **APROBADO** (2026-12-08) |
+| PN-03 | Mínimo por **(sede, presentación)**, comparado con la **cantidad disponible vendible** (excluye vencidos, bloqueados y reservados). **Stock mínimo por eventos**: cada cambio de inventario deja un evento en el outbox y un consumidor de Pub/Sub reevalúa esa sede y presentación. **Conciliación periódica** con Cloud Scheduler (diaria), que además genera las alertas de vencimiento. La anticipación del aviso de vencimiento es un parámetro global cuyo valor fija el equipo. Una sola alerta abierta por objeto y tipo; se cierra cuando la condición desaparece | El stock cambia por eventos y el vencimiento por el paso del tiempo; la conciliación cubre eventos perdidos | Más componentes (consumidor y publicador, PT-03); duplicados por entrega *at-least-once*, resueltos con procesamiento idempotente | Mínimo por (sede, presentación); parámetro global de anticipación; alerta (tipo, sede, presentación o lote, estado, fechas de apertura y cierre) con unicidad de alerta abierta | **APROBADO** (2026-12-08) |
+| PN-04 | **Reservas:** FEFO automático (vencimiento más próximo; empate por identificador). **Salidas manuales:** el operador indica el lote que realmente sale y el sistema sugiere el FEFO | Reduce mermas y registra el lote físico real | El operador puede ignorar la sugerencia | Ninguna estructural; índice (sede, presentación, vencimiento) | **APROBADO** (2026-12-08) |
+| PN-05 | Cantidades **enteras positivas en la unidad de cada presentación**. **La venta fraccionada queda excluida del MVP** (sección 5) | Es lo más simple y no tiene redondeos | Si la cadena fracciona, el inventario no reflejará la realidad | Unidad definida en la presentación; cantidades enteras con restricción > 0 en movimientos | **APROBADO** (2026-12-08) |
+| PN-06 | Un lote está vencido **desde las 00:00 de su fecha de vencimiento**, en la **zona horaria única de la cadena** (un parámetro cuyo valor confirma el equipo). El sistema exige una **fecha completa** y **no deduce el día** cuando la etiqueta solo indica mes y año: la fecha que se registra la determina el responsable designado por la cadena, fuera del sistema | Es el criterio conservador y no inventa reglas regulatorias | Se pierde un día de venta; depende de un procedimiento externo | Vencimiento como fecha obligatoria; parámetro de zona horaria | **APROBADO** (2026-12-08) |
+| PN-07 | Lote único por **(presentación, fabricante, número de lote)**, con la fecha de vencimiento como atributo. Si llega un lote con la misma identidad y **otra fecha**, se rechaza y queda registrado; solo el administrador corrige la fecha, con auditoría. Existencias y bloqueo por (sede, lote) | El mismo lote puede estar en varias sedes; facilita los retiros; detecta errores de digitación | Un error de digitación frena la entrada hasta que se corrige | Entidad fabricante; lote con unicidad compuesta; existencia única por (sede, lote) | **APROBADO** (2026-12-08) |
+| PN-08 | Ajustes con **motivo obligatorio de una lista cerrada** (y observación si el motivo es "otro"), sin flujo de aprobación, auditados. **Pérdida que afecta unidades reservadas:** una sola operación de *ajuste con liberación*. El operador de la sede de recogida indica qué reservas cancelar; en una transacción se cancelan (motivo `PERDIDA_INVENTARIO`, vinculadas al ajuste) y se aplica el ajuste. Si lo cancelado no basta para mantener R ≤ F, se rechaza todo | Nunca hay saldos negativos; todo queda trazado; el sistema no elige qué cliente pierde su reserva | Requiere que el operador elija (la interfaz lista las reservas afectadas); posible error humano | Catálogo de motivos de ajuste; relación entre el ajuste y las reservas canceladas; motivo de cierre de la reserva | **APROBADO** (2026-12-08) |
+| PN-09 | Indicadores en el catálogo: control especial, venta bajo fórmula, cadena de frío y registro sanitario. Las presentaciones de **control especial quedan fuera de todos los flujos operativos** del MVP (entradas, salidas, ajustes y reservas se rechazan). **El equipo decide** (PN-09.P1) si las de venta bajo fórmula y cadena de frío se operan con verificación física fuera del sistema o también se excluyen | No simula controles que el MVP no implementa | Reduce el catálogo operable; la normativa real no se verificó | Indicadores regulatorios en el catálogo; validación en los servicios | **APROBADO** (2026-12-08) |
+| PT-02 | `SELECT … FOR UPDATE` con un **orden global determinista**: primero las existencias (por identificador) y después las reservas (por identificador). Como las asignaciones de una reserva no cambian, se leen sin bloqueo para saber qué existencias bloquear y luego se revalida el estado. Aislamiento `READ COMMITTED`; F y R como columnas con restricciones (F ≥ 0, 0 ≤ R ≤ F); `lock_timeout` y un reintento acotado ante interbloqueo | Explícito, admite varios lotes con FEFO y es explicable académicamente; las restricciones son la última barrera | Contención en lotes muy demandados (improbable con 3 sedes); R puede desincronizarse de las asignaciones, por lo que se requiere una prueba de conciliación | F y R en la existencia con restricciones; existencia única por (sede, lote) | **APROBADO** (2026-12-08) |
+
+### 8.2 Alternativas consideradas
+
+- **PN-01.A:**
+  - impedir el bloqueo mientras haya reservas;
+  - **cancelar automáticamente** (recomendada);
+  - reasignar a otro lote;
+  - dejar las reservas activas sin poder entregarse.
+- **PN-01.B:**
+  - vigente solo al crear;
+  - **vigente al expirar la reserva** (recomendada);
+  - vigente con un margen adicional de vida útil.
+- **PN-01.C:**
+  - solo la tarea periódica;
+  - solo evaluación al leer;
+  - **tarea periódica + comprobación en cada transición** (recomendada);
+  - además, expiración oportunista en cada operación (mejora futura).
+- **PN-01.E:** varias presentaciones por reserva; reserva en la propia sede;
+  prórroga; sustitución de lote. Todas descartadas para el MVP por complejidad.
+- **PN-02:**
+  - roles en *custom claims* de Identity Platform o en **PostgreSQL**
+    (recomendada);
+  - operador de **una sede** (recomendada) o de varias;
+  - administrador **global** (recomendada) o por sede.
+- **PN-03:**
+  - mínimo global o **por sede y presentación** (recomendada);
+  - comparar con la existencia física o con la **disponible** (recomendada);
+  - revisión diaria, horaria, por eventos o **eventos + conciliación**
+    (recomendada).
+- **PN-04:** FEFO automático, selección manual o FEFO con anulación manual.
+  Se recomienda **FEFO en reservas y sugerencia en salidas**.
+- **PN-05:**
+  - **entero por presentación** (recomendada);
+  - entero por unidad mínima;
+  - decimal.
+- **PN-06:**
+  - **vencido desde el inicio del día** (recomendada);
+  - vencido desde el día siguiente.
+
+  Para etiquetas con solo mes y año no se propone ninguna regla automática.
+- **PN-07:**
+  - **lote global por (presentación, fabricante, número)** (recomendada);
+  - lote por (presentación, número);
+  - lote independiente por sede.
+- **PN-08:**
+  - **sobre el ajuste negativo con unidades reservadas:** rechazarlo y exigir
+    cancelación previa;
+  - **ajuste con liberación explícita y atómica** (recomendada);
+  - cancelación automática elegida por el sistema;
+  - **sobre la aprobación:** flujo de aprobación (descartado para el MVP).
+- **PN-09:**
+  - no modelar los indicadores;
+  - indicadores solo informativos;
+  - **indicadores + exclusión de control especial** (recomendada);
+  - reglas obligatorias completas.
+- **PT-02:**
+  - **`FOR UPDATE` en orden determinista** (recomendada);
+  - `UPDATE` condicional atómico (bueno para un lote, complejo para varios);
+  - `SERIALIZABLE` con reintentos;
+  - bloqueo optimista por versión.
+
+### 8.3 Otras decisiones pendientes (sin recomendación en esta revisión)
+
+| ID | Decisión | Bloquea modelo |
 |---|---|---|
-| PN-01 | Ciclo de vida de la reserva: estados, expiración, quién la crea o aprueba, qué ocurre al confirmarla (¿se descuenta en origen?, ¿entra en destino?) y cómo afecta a la cantidad disponible | Sí |
-| PN-02 | Permisos por rol: ¿operador con una o varias sedes?, ¿administrador global o por sede?, ¿quién hace ajustes y desbloquea lotes?, ¿alcance de la consulta a otras sedes? | Sí |
-| PN-03 | Stock mínimo y alertas: ¿dónde se define el mínimo (sede + presentación, global…)?, ¿con cuánta anticipación se alerta el vencimiento?, ¿quién recibe las alertas? ¿Con qué frecuencia se calculan? | Sí (nivel de definición) / No (frecuencia) |
-| PN-04 | Criterio de asignación de lotes en salidas y reservas (FEFO, manual u otro) | Parcial |
-| PN-05 | Unidad de cantidad y fraccionamiento (por ejemplo, tabletas sueltas de un blíster) | Sí |
-| PN-06 | Regla de vencimiento: ¿vence al inicio o al final del día indicado?, ¿con qué zona horaria? | Parcial |
-| PN-07 | Identidad del lote: ¿el número de lote es único por presentación, por laboratorio o global? | Sí |
-| PN-08 | Ajustes: ¿motivo obligatorio de una lista cerrada?, ¿requieren aprobación? | Sí |
-| PN-09 | Datos regulatorios necesarios (registro sanitario, cadena de frío, medicamentos de control especial), si aplican | Sí |
 | PN-10 | Canal de alertas: solo en la aplicación o también por correo | No |
 | PN-11 | Retención de la trazabilidad y si se auditan también las consultas | Parcial |
 | PN-12 | Validar las exclusiones sugeridas (sección 5) y los supuestos (sección 9) | No |
-
-### Técnicas (se resuelven con ADR cuando se autorice)
-| ID | Decisión | Bloquea BD |
-|---|---|---|
 | PT-01 | Versión de Python y si se versiona `.python-version` | No (sí antes de codificar) |
-| PT-02 | Estrategia de bloqueo para reservas (`SELECT … FOR UPDATE`, actualización condicional atómica u otra) | Sí |
-| PT-03 | Ejecución del publicador del outbox (servicio aparte en Cloud Run o endpoint disparado por Cloud Scheduler) | No |
-| PT-04 | Autenticación de GitHub Actions en GCP (Workload Identity Federation o llaves) y número de ambientes | No |
-| PT-05 | Infraestructura como código (Terraform, scripts `gcloud` o configuración documentada) | No |
+| PT-03 | Ejecución del publicador del outbox y del consumidor de alertas (necesario si se aprueba PN-03) | No |
+| PT-04 | Autenticación de GitHub Actions en GCP y número de ambientes | No |
+| PT-05 | Infraestructura como código | No |
 | PT-06 | Estructura de `docs/` para los seis apartados académicos | No |
 | PT-07 | Herramientas auxiliares (`pytest`, `ruff`, `mypy`, Docker Compose, Conventional Commits) | No |
-| PT-08 | Autenticación en desarrollo local (emulador de Firebase Auth, proyecto de pruebas de Identity Platform u otra) | No |
-| PT-09 | Disparo y aprobación del despliegue (manual con aprobación o automático tras merge con revisión obligatoria) | No |
+| PT-08 | Autenticación en desarrollo local | No |
+| PT-09 | Disparo y aprobación del despliegue | No |
+
+### 8.4 Estado frente al modelo relacional definitivo
+
+- **Resueltas (aprobadas el 2026-12-08):** todas las decisiones que bloqueaban
+  el modelo (PN-01.A a PN-01.E, PN-02, PN-03, PN-05, PN-07, PN-08, PN-09 y
+  PT-02), además de las reglas de comportamiento PN-01.B, PN-04 y PN-06.
+- **Sigue siendo parcialmente bloqueante:** PN-11 (retención de la trazabilidad
+  y auditoría de consultas).
+- Los parámetros de la sección 8.5 no cambian la estructura, pero deben estar
+  definidos antes de implementar las funciones que los usan.
+
+### 8.5 Parámetros y subdecisiones pendientes de valor
+
+| ID | Pendiente | Origen | Necesario antes de |
+|---|---|---|---|
+| PN-03.P1 | Días de anticipación del aviso de vencimiento | PN-03 | Implementar alertas (fase 4) |
+| PN-03.P2 | Frecuencia de la conciliación (propuesta: diaria) | PN-03 | Implementar alertas (fase 4) |
+| PN-01.C.P1 | Intervalo de la tarea de expiración (propuesta: 5 minutos) | PN-01.C | Implementar reservas (fase 2) |
+| PN-02.P1 | Permisos por operación que PN-02 no define: ¿quién bloquea y quién desbloquea lotes?, ¿quién administra el catálogo y los umbrales de stock mínimo? | PN-02 | Implementar la autorización (fase 3); no cambia la estructura |
+| PN-06.P1 | Zona horaria de la cadena | PN-06 | Implementar reservas y alertas |
+| PN-06.P2 | Responsable de fijar la fecha cuando la etiqueta solo indica mes y año (procedimiento fuera del sistema) | PN-06 | Operación real; no bloquea el desarrollo |
+| PN-09.P1 | ¿Se operan en el MVP los medicamentos de **venta bajo fórmula** (con verificación física fuera del sistema) o se excluyen? La parte de **cadena de frío** quedó aprobada (sección 8.7) | PN-09 | Cargar el catálogo y validar las operaciones |
+
+### 8.6 Propuestas registradas tras la auditoría de la fase 1 [PROPUESTA]
+
+Ninguna de estas propuestas está aprobada ni es una regla vigente. Requieren
+confirmación del equipo antes de tratarse como definitivas. (La propuesta
+PN-08.P1 sobre ajustes se aprobó; ver la sección 8.7.)
+
+| ID | Propuesta | Estado actual del código |
+|---|---|---|
+| PN-02.P1 | Operadores autorizados para **bloquear** lotes de su propia sede; administradores para **desbloquear** y para gestionar catálogo y umbrales | Bloqueo, desbloqueo y catálogo están restringidos provisionalmente al administrador |
+| PN-06.P1 | Zona horaria de la cadena: `America/Bogota` | Es obligatoria en la configuración y no tiene valor por defecto; `America/Bogota` aparece solo como ejemplo y en las pruebas |
+| PN-03.P1 | Avisos de vencimiento con **30 días** de anticipación | Sin implementar (fase 4) |
+| PN-03.P2 | Conciliación **diaria** | Sin implementar (fase 4) |
+| PN-01.C.P1 | Revisión de expiraciones **cada 5 minutos** | Existe el servicio de expiración; su programación con Cloud Scheduler no está implementada |
+
+### 8.7 Reglas de cierre de la fase 1 [APROBADO 2026-12-08]
+
+| ID | Regla aprobada | Implementación |
+|---|---|---|
+| PN-13 | **Presentaciones inactivas.** No se venden ni se entregan mediante una reserva. Una presentación con reservas `ACTIVA` no se desactiva hasta que se resuelvan. Desactivar no elimina existencias, movimientos ni historial | Servicio `desactivar_presentacion`: bloquea la presentación (`FOR UPDATE`) y rechaza la operación si hay reservas activas. La creación de reservas toma `FOR SHARE` sobre la presentación **antes** de las existencias, sin alterar el orden existencias → reservas de PT-02. La entrega rechaza presentaciones inactivas. No hay endpoint: los permisos de catálogo siguen pendientes (PN-02.P1) y el servicio queda restringido al administrador |
+| PN-08.P1 | **Ajustes negativos** sobre existencias no vendibles (lote vencido o bloqueado, presentación inactiva), con motivo obligatorio y auditoría. Nunca cantidades negativas. Si afectan unidades reservadas, se usa el ajuste con liberación de PN-08. No habilitan ventas ni reservas | Los ajustes **positivos** sobre esas existencias se rechazan. Control especial sigue excluido de todo ajuste (PN-09) |
+| PN-09.P1 (cadena de frío) | Las presentaciones con **cadena de frío** quedan excluidas de ventas comerciales y de nuevas reservas. Sus existencias siguen visibles en las consultas administrativas, con `disponible_para_venta` = 0. Disponibilidad y FEFO respetan la exclusión. No se implementan controles de temperatura ni se afirma cumplimiento farmacéutico | Regla única `es_vendible` (activa, sin control especial, sin cadena de frío), compartida por salidas, reservas, inventario, disponibilidad y FEFO. No requirió migración: el indicador `cadena_frio` existe desde `0001` |
+
+Puntos que estas reglas no definen (pendientes, no se asumen):
+
+- Entrega de una reserva existente si la presentación pasa a tener cadena de
+  frío después de crearla. Hoy no hay operación que cambie ese indicador.
+- Entradas y ajustes positivos de presentaciones con cadena de frío: hoy se
+  permiten (inventario administrativo).
+- Endpoint para desactivar y reactivar presentaciones (depende de PN-02.P1).
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

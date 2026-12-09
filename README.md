@@ -20,3 +20,107 @@ cadena, utilizando servicios de Google Cloud Platform.
 ## Proyecto académico
 Asignatura: Computación en la Nube
 Nivel: Maestría
+
+---
+
+## Estado: Fase 1 — núcleo de inventarios
+
+Implementado: modelo relacional completo (incluye reservas, outbox, alertas y
+auditoría), API de inventario (módulos 1–9), servicios de reservas sin API
+pública y pruebas contra PostgreSQL real. Reglas y decisiones:
+[CLAUDE.md](CLAUDE.md) y [docs/01-alcance.md](docs/01-alcance.md).
+
+### Estructura
+```
+app/
+  api/            routers FastAPI y dependencias (auth, sesión, idempotencia)
+  core/config.py  configuración por variables de entorno
+  db/session.py   engine (lock_timeout por conexión)
+  models/         entidades SQLAlchemy
+  schemas/        validación Pydantic
+  repositories/   bloqueos ordenados (FOR UPDATE) y consultas
+  services/       reglas de negocio y límites de transacción
+alembic/          migraciones (0001_esquema_inicial)
+scripts/          PostgreSQL embebido y datos simulados
+tests/            pruebas con PostgreSQL real
+```
+
+### Instalación (Python 3.12)
+```bash
+python -m venv .venv
+.venv/Scripts/activate            # Windows; en Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt -r requirements-dev.txt
+cp .env.example .env              # valores ficticios; nunca versionar .env
+```
+
+### PostgreSQL
+- **Con Docker:** `docker compose up -d db` (usa `POSTGRES_*` de `.env`).
+- **Sin Docker:** `python -m scripts.postgres_local start` inicia un
+  PostgreSQL 16 embebido en `.pgdata/` e imprime la `DATABASE_URL` a usar;
+  `python -m scripts.postgres_local stop` lo detiene.
+
+### Migraciones y datos simulados
+```bash
+alembic upgrade head
+python -m scripts.cargar_datos_simulados   # idempotente
+```
+Crea Droguería Centro, Norte y Sur con productos disponibles, agotados,
+bloqueados y vencidos, y usuarios de desarrollo `dev-admin`, `dev-op-centro`,
+`dev-op-norte`, `dev-op-sur` (sin contraseñas).
+
+### API
+```bash
+uvicorn app.main:create_app --factory --reload   # http://localhost:8000/docs
+```
+Autenticación de desarrollo (`AUTH_MODE=dev`, prohibida con
+`ENVIRONMENT=cloud`): cabecera `X-Usuario-Uid`. Las operaciones que modifican
+stock exigen `Idempotency-Key`.
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | `/salud` | Estado |
+| GET | `/sedes`, `/sedes/{id}` | Sedes |
+| GET/POST | `/fabricantes` | Fabricantes |
+| GET/POST | `/medicamentos`, GET `/medicamentos/{id}` | Medicamentos |
+| GET/POST | `/presentaciones`, GET `/presentaciones/{id}` | Presentaciones |
+| GET/POST | `/lotes`, GET `/lotes/{id}` | Lotes |
+| PATCH | `/lotes/{id}/vencimiento` | Corrección de vencimiento (admin, auditada) |
+| GET | `/sedes/{id}/inventario` | Inventario administrativo por lote; incluye agotados (`incluir_agotados=false` los oculta) |
+| GET | `/sedes/{id}/movimientos` | Movimientos de la sede |
+| GET | `/sedes/{id}/sugerencia-fefo` | Lotes sugeridos (FEFO) |
+| POST | `/sedes/{id}/entradas` | Entrada (idempotente) |
+| POST | `/sedes/{id}/salidas` | Salida (idempotente) |
+| POST | `/sedes/{id}/ajustes` | Ajuste, con liberación de reservas (idempotente) |
+| POST | `/sedes/{id}/lotes/{lote_id}/bloqueo`, `/desbloqueo` | Bloqueo de lote (admin, provisional) |
+| GET | `/disponibilidad?presentacion_id=` | Disponibilidad comercial multisede: `disponible_para_venta` excluye reservadas, vencidas, bloqueadas, control especial, cadena de frío y presentaciones inactivas |
+
+### Entidades
+`sede`, `fabricante`, `medicamento`, `presentacion`, `lote`, `existencia`
+(F y R por sede y lote, con CHECK 0 ≤ R ≤ F), `bloqueo_existencia`, `usuario`,
+`asignacion_rol`, `tipo_movimiento`, `motivo_ajuste`, `movimiento`,
+`movimiento_detalle`, `reserva`, `reserva_asignacion`, `reserva_historial`,
+`operacion_auditoria`, `idempotencia`, `outbox_evento`, `stock_minimo`,
+`alerta`. Movimientos, historial y auditoría son inmutables (triggers).
+
+### Pruebas
+```bash
+pytest                       # inicia un PostgreSQL embebido temporal
+TEST_DATABASE_URL=... pytest # o una base EXCLUSIVA de pruebas (se borra su esquema)
+```
+
+### Reglas de cierre de la fase 1 (aprobadas 2026-12-08)
+- **Presentaciones inactivas:** no se venden ni se entregan por reserva; no se
+  desactivan con reservas activas (servicio `desactivar_presentacion`, aún sin
+  endpoint); desactivar no borra nada.
+- **Ajustes negativos** auditados sobre existencias no vendibles (vencidas,
+  bloqueadas o de presentaciones inactivas); los positivos se rechazan.
+- **Cadena de frío:** fuera de ventas y nuevas reservas; visible en inventario
+  con `disponible_para_venta` = 0.
+
+Detalle: `docs/01-alcance.md` §8.7.
+
+### Pendiente
+- API de reservas, generación de alertas, publicador del outbox (fases siguientes).
+- PN-09.P1 (venta bajo fórmula) y endpoint de desactivación de presentaciones.
+- Valores de parámetros (zona horaria de la cadena, etc.): `docs/01-alcance.md` §8.5.
+- PN-02.P1: catálogo y bloqueos restringidos provisionalmente al administrador.

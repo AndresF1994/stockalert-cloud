@@ -69,13 +69,31 @@ def exigir_operacion_en_sede(actor: Actor, sede_id: int) -> None:
 
 def exigir_operador_de_sede(actor: Actor, sedes_permitidas: set[int], accion: str) -> None:
     """Reglas de reserva aprobadas (PN-01): la entrega y la cancelación las realiza
-    un OPERADOR autorizado de la sede indicada por la regla."""
+    un OPERADOR autorizado de la sede indicada por la regla. El detalle no
+    incluye las sedes de la reserva: no se exponen a otras sedes (D5)."""
     if actor.es_operador and actor.sede_id in sedes_permitidas:
         return
-    raise PermisoDenegado(
-        f"Solo un operador de la sede autorizada puede {accion}.",
-        detalle={"sedes_permitidas": sorted(sedes_permitidas)},
-    )
+    raise PermisoDenegado(f"Solo un operador de la sede autorizada puede {accion}.")
+
+
+def exigir_operador_solicitante(actor: Actor) -> int:
+    """D2 (APROBADO 2026-12-09, PN-01.D): solo un OPERADOR crea reservas, siempre
+    desde su propia sede (la solicitante). El administrador no crea reservas.
+    Devuelve la sede solicitante."""
+    if actor.es_operador and actor.sede_id is not None:
+        return actor.sede_id
+    raise PermisoDenegado("Solo un operador de la sede solicitante puede crear reservas.")
+
+
+def exigir_lectura_reserva(actor: Actor, sede_solicitante_id: int, sede_recogida_id: int) -> None:
+    """D1 (APROBADO 2026-12-09): consultan una reserva el administrador y los
+    operadores de la sede solicitante o de recogida. El detalle del error no
+    revela las sedes de la reserva (D5: no exponer información de otras sedes)."""
+    if actor.es_admin:
+        return
+    if actor.es_operador and actor.sede_id in (sede_solicitante_id, sede_recogida_id):
+        return
+    raise PermisoDenegado("El usuario no está autorizado para consultar esta reserva.")
 
 
 def exigir_admin_provisional(actor: Actor, accion: str) -> None:

@@ -187,6 +187,34 @@ def test_documentacion_openapi(client):
     assert client.get("/docs").status_code == 200
 
 
+def test_documentacion_openapi_de_reservas(client):
+    """Fase 2: rutas de reservas y esquemas de respuesta reales, también donde
+    la ruta devuelve un JSONResponse (escrituras idempotentes)."""
+    paths = client.get("/openapi.json").json()["paths"]
+
+    def esquema(ruta, metodo, codigo):
+        return paths[ruta][metodo]["responses"][codigo]["content"]["application/json"]["schema"]["$ref"]
+
+    assert esquema("/reservas", "post", "201").endswith("/ReservaLeer")
+    assert esquema("/reservas/{reserva_id}", "get", "200").endswith("/ReservaConsultaLeer")
+    assert esquema("/reservas/codigo/{codigo}", "get", "200").endswith("/ReservaConsultaLeer")
+    assert esquema("/reservas/{reserva_id}/entrega", "post", "200").endswith("/ReservaEntregadaLeer")
+    assert esquema("/reservas/{reserva_id}/cancelacion", "post", "200").endswith("/ReservaLeer")
+    for ruta in ["/reservas", "/reservas/{reserva_id}/entrega", "/reservas/{reserva_id}/cancelacion"]:
+        operacion = paths[ruta]["post"]
+        assert {"Idempotency-Key", "X-Usuario-Uid"} <= {p["name"] for p in operacion["parameters"]}
+        assert {"401", "403", "409", "422"} <= set(operacion["responses"])
+        assert esquema(ruta, "post", "409").endswith("/ErrorLeer")
+        formatos_422 = operacion["responses"]["422"]["content"]["application/json"]["schema"]["anyOf"]
+        assert {f["$ref"].rsplit("/", 1)[-1] for f in formatos_422} == {"ErrorLeer", "HTTPValidationError"}
+    componentes = client.get("/openapi.json").json()["components"]["schemas"]
+    assert {"ErrorLeer", "HTTPValidationError", "ReservaEntregadaLeer"} <= set(componentes)
+    assert "vencida" in componentes["ReservaConsultaLeer"]["required"]
+    for ruta in ["/reservas/{reserva_id}", "/reservas/codigo/{codigo}"]:
+        assert {"200", "401", "403", "404"} <= set(paths[ruta]["get"]["responses"])
+        assert "201" not in paths[ruta]["get"]["responses"]
+
+
 # ------------------------------------------------- reloj tras la espera de bloqueos
 
 

@@ -23,11 +23,11 @@ Nivel: Maestría
 
 ---
 
-## Estado: Fase 1 — núcleo de inventarios
+## Estado: Fase 2 — API de reservas (en revisión)
 
 Implementado: modelo relacional completo (incluye reservas, outbox, alertas y
-auditoría), API de inventario (módulos 1–9), servicios de reservas sin API
-pública y pruebas contra PostgreSQL real. Reglas y decisiones:
+auditoría), API de inventario (módulos 1–9), API HTTP de reservas entre sedes
+(fase 2), comando manual de expiración y pruebas contra PostgreSQL real. Reglas y decisiones:
 [CLAUDE.md](CLAUDE.md) y [docs/01-alcance.md](docs/01-alcance.md).
 
 ### Estructura
@@ -41,7 +41,7 @@ app/
   repositories/   bloqueos ordenados (FOR UPDATE) y consultas
   services/       reglas de negocio y límites de transacción
 alembic/          migraciones (0001_esquema_inicial)
-scripts/          PostgreSQL embebido y datos simulados
+scripts/          PostgreSQL embebido, datos simulados y expiración manual de reservas
 tests/            pruebas con PostgreSQL real
 ```
 
@@ -93,6 +93,35 @@ stock exigen `Idempotency-Key`.
 | POST | `/sedes/{id}/ajustes` | Ajuste, con liberación de reservas (idempotente) |
 | POST | `/sedes/{id}/lotes/{lote_id}/bloqueo`, `/desbloqueo` | Bloqueo de lote (admin, provisional) |
 | GET | `/disponibilidad?presentacion_id=` | Disponibilidad comercial multisede: `disponible_para_venta` excluye reservadas, vencidas, bloqueadas, control especial, cadena de frío y presentaciones inactivas |
+| POST | `/reservas` | Crear reserva (201, idempotente): solo operador de la sede solicitante (D2) |
+| GET | `/reservas/{id}` | Consultar reserva, con `vencida` calculado (D1, D4) |
+| GET | `/reservas/codigo/{codigo}` | Buscar por el código que presenta el cliente (D5) |
+| POST | `/reservas/{id}/entrega` | Entrega (200, idempotente): operador de la sede de recogida; devuelve `movimiento_salida_id` |
+| POST | `/reservas/{id}/cancelacion` | Cancelación (200, idempotente): operador de la sede solicitante o de recogida |
+
+### Reservas (fase 2, decisiones D1–D5 aprobadas 2026-12-09)
+- **Permisos:** crea solo un operador, desde su propia sede y sobre otra sede;
+  el administrador no crea, entrega ni cancela. Consultan (por id o código) el
+  administrador y los operadores de la sede solicitante o de recogida; una
+  tercera sede recibe 403 sin datos de la reserva.
+- **Códigos:** 201 creada; 200 consulta, entrega o cancelación; 401 sin
+  identidad; 403 rol o sede; 404 inexistente; 409 estado final,
+  `RESERVA_EXPIRADA` o concurrencia; 422 regla de negocio, idempotencia o
+  validación.
+- **Idempotencia:** `Idempotency-Key` obligatoria en los POST; la repetición
+  devuelve la respuesta registrada (`Idempotent-Replayed: true`), incluido el
+  mismo `movimiento_salida_id` de la entrega.
+- **Vencimiento:** `vencida` se calcula con el reloj de PostgreSQL y no es el
+  estado. Una reserva puede seguir `ACTIVA` con `vencida=true` hasta que se
+  procese su expiración; el GET nunca la modifica. Una entrega o cancelación
+  sobre una reserva vencida registra la expiración y responde 409.
+- **Expiración manual** (la programación periódica sigue PENDIENTE, PN-01.C.P1):
+  ```bash
+  python -m scripts.expirar_reservas               # solo informa, no modifica
+  python -m scripts.expirar_reservas --confirmar   # expira hasta --limite (100)
+  ```
+  Usa `DATABASE_URL` de la configuración: compruebe la base de destino (el
+  comando la muestra, sin credenciales) antes de usar `--confirmar`.
 
 ### Entidades
 `sede`, `fabricante`, `medicamento`, `presentacion`, `lote`, `existencia`
@@ -135,7 +164,8 @@ como listo para revisión.
 Detalle: `docs/01-alcance.md` §8.7.
 
 ### Pendiente
-- API de reservas, generación de alertas, publicador del outbox (fases siguientes).
+- Programación periódica de la expiración de reservas (Cloud Scheduler; intervalo PN-01.C.P1).
+- Generación de alertas y publicador del outbox (fases siguientes).
 - PN-09.P1 (venta bajo fórmula) y endpoint de desactivación de presentaciones.
 - Valores de parámetros (zona horaria de la cadena, etc.): `docs/01-alcance.md` §8.5.
 - PN-02.P1: catálogo y bloqueos restringidos provisionalmente al administrador.

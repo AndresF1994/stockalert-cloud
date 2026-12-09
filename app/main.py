@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from app.api.routers import catalogo, disponibilidad, sedes
+from app.api.routers import catalogo, disponibilidad, reservas, sedes
 from app.core.config import Settings, get_settings
 from app.db.session import crear_engine, crear_session_factory
 from app.services.errores import ErrorDominio
@@ -35,4 +35,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(sedes.router)
     app.include_router(catalogo.router)
     app.include_router(disponibilidad.router)
+    app.include_router(reservas.router)
     return app

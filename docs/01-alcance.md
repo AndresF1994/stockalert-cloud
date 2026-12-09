@@ -108,6 +108,8 @@ uno está en la sección 8.1):
   contenido está en la **matriz de la sección 8.1**.
 - Las reglas de cierre de la fase 1 (PN-13, PN-08.P1 y la parte de cadena de
   frío de PN-09.P1) están **aprobadas** (2026-12-08); ver la sección 8.7.
+- Las decisiones D1–D5 de la API de reservas (fase 2) están **aprobadas**
+  (2026-12-09); ver la sección 8.8.
 - Los parámetros sin valor definido están en la sección 8.5, y las demás
   decisiones pendientes en la sección 8.3. Ninguna propuesta se implementa hasta
   que se apruebe.
@@ -350,7 +352,7 @@ PN-08.P1 sobre ajustes se aprobó; ver la sección 8.7.)
 | PN-06.P1 | Zona horaria de la cadena: `America/Bogota` | Es obligatoria en la configuración y no tiene valor por defecto; `America/Bogota` aparece solo como ejemplo y en las pruebas |
 | PN-03.P1 | Avisos de vencimiento con **30 días** de anticipación | Sin implementar (fase 4) |
 | PN-03.P2 | Conciliación **diaria** | Sin implementar (fase 4) |
-| PN-01.C.P1 | Revisión de expiraciones **cada 5 minutos** | Existe el servicio de expiración; su programación con Cloud Scheduler no está implementada |
+| PN-01.C.P1 | Revisión de expiraciones **cada 5 minutos** | Existe el servicio de expiración y un comando manual (`python -m scripts.expirar_reservas`, fase 2); su programación con Cloud Scheduler no está implementada |
 
 ### 8.7 Reglas de cierre de la fase 1 [APROBADO 2026-12-08]
 
@@ -367,6 +369,33 @@ Puntos que estas reglas no definen (pendientes, no se asumen):
 - Entradas y ajustes positivos de presentaciones con cadena de frío: hoy se
   permiten (inventario administrativo).
 - Endpoint para desactivar y reactivar presentaciones (depende de PN-02.P1).
+
+### 8.8 Decisiones de la API de reservas, fase 2 [APROBADO 2026-12-09]
+
+Aprobadas por el equipo tras la auditoría técnica de la fase 2. Complementan
+PN-01, PN-01.D y PN-02 sin modificarlas.
+
+| ID | Decisión aprobada | Implementación |
+|---|---|---|
+| D1 | **Consulta de una reserva:** el administrador global y los operadores de la sede solicitante o de recogida. Un operador de una tercera sede no la consulta. Autorización en el backend | `GET /reservas/{id}`; regla `exigir_lectura_reserva`. La tercera sede recibe 403 sin datos de la reserva |
+| D2 | **Creación:** solo un operador de la sede solicitante (su propia sede), sobre otra sede de recogida. **El administrador no crea reservas** | Se aplica en el servicio `crear_reserva` (también fuera de la capa HTTP) con `exigir_operador_solicitante` |
+| D3 | **Entrega y cancelación:** sin cambios. Entrega: operador de la sede de recogida. Cancelación: operador de la sede solicitante o de recogida. Sin excepciones administrativas | `POST /reservas/{id}/entrega` y `/cancelacion`. El 403 no revela las sedes de la reserva |
+| D4 | **Reserva vencida en la consulta:** se muestran creación, expiración, estado persistido y el indicador calculado `vencida` (reloj de PostgreSQL). Una reserva puede estar `ACTIVA` con `vencida=true` mientras no se procese su expiración. El GET nunca cambia el estado ni libera existencias | Campo `vencida` = hora de la BD ≥ `expira_en`. Es distinto del estado `EXPIRADA` |
+| D5 | **Búsqueda por código:** el operador localiza la reserva con el código del cliente, con exactamente los permisos de D1 | `GET /reservas/codigo/{codigo}` (sin distinguir mayúsculas) |
+
+Expiración en la fase 2: existe un comando manual, `python -m scripts.expirar_reservas`,
+que solo informa salvo que se use `--confirmar`. Reutiliza el servicio de
+expiración (PN-01.C). **La ejecución periódica automática sigue pendiente**
+(PN-01.C.P1 y Cloud Scheduler). Hasta entonces, una reserva vencida permanece
+`ACTIVA`, con sus unidades apartadas, hasta que se ejecute el comando o una
+transición autorizada (entrega o cancelación) la expire.
+
+Siguen **pendientes** y no se asumen:
+- PN-01.C.P1: intervalo de la tarea de expiración y su programación en Cloud
+  Scheduler.
+- La autenticación real (Identity Platform, fase 3); hoy se usa la cabecera de
+  desarrollo `X-Usuario-Uid`.
+- Los puntos abiertos de §8.7 y los parámetros de §8.5.
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

@@ -228,6 +228,20 @@ Detalle en `docs/01-alcance.md` §8.7.
   - disponibilidad y FEFO respetan la exclusión;
   - sin controles de temperatura simulados ni afirmaciones de cumplimiento.
 
+### API de reservas, fase 2 [APROBADO 2026-12-09]
+Detalle en `docs/01-alcance.md` §8.8.
+- **D1 Consulta:** administrador global y operadores de la sede solicitante o
+  de recogida; una tercera sede no consulta.
+- **D2 Creación:** solo un operador de la sede solicitante (la suya), sobre otra
+  sede. El administrador **no** crea reservas. Se aplica en el servicio.
+- **D3 Entrega y cancelación:** sin cambios y sin excepciones administrativas.
+- **D4 Vencida:** el GET muestra `vencida` calculado con el reloj de la BD; no
+  es el estado persistido y el GET nunca modifica la reserva.
+- **D5 Búsqueda por código:** con los permisos de D1; sin exponer reservas de
+  otras sedes.
+- La expiración periódica automática sigue pendiente (PN-01.C.P1); existe solo
+  un comando manual (`python -m scripts.expirar_reservas`).
+
 ### Pendientes; no asumir [PENDIENTE]
 - **Valores de parámetros** (`docs/01-alcance.md` §8.5):
   - zona horaria de la cadena;
@@ -261,7 +275,8 @@ Detalle en `docs/01-alcance.md` §8.7.
 - No registrar tokens ni secretos en logs.
 - **Permisos de reservas [APROBADO]**: entrega solo por operador autorizado de la
   sede de recogida; cancelación por operador autorizado de la sede solicitante o
-  de recogida.
+  de recogida; creación solo por operador de la sede solicitante (D2); consulta
+  por el administrador o por operadores de la sede solicitante o de recogida (D1).
 - **Permisos por rol [APROBADO, PN-02]:**
   - **Administrador global** (todas las sedes).
   - **Operador vinculado a exactamente una sede** en el MVP.

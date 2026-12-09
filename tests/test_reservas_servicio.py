@@ -88,9 +88,14 @@ def test_reserva_rechaza_misma_sede_control_especial_y_sede_ajena(factory, setti
         reservar(factory, settings, datos.op_centro, datos.norte, datos.clonazepam, 1)
     with pytest.raises(PermisoDenegado):
         reservar(factory, settings, datos.op_centro, datos.norte, datos.acetaminofen, 1, solicitante=datos.sur)
-    with pytest.raises(ReglaNegocio, match="sede solicitante"):
-        reservar(factory, settings, datos.admin, datos.norte, datos.acetaminofen, 1)
-    assert reservar(factory, settings, datos.admin, datos.norte, datos.acetaminofen, 1,
+    # D2 (APROBADO 2026-12-09): el administrador no crea reservas, con o sin sede solicitante.
+    for solicitante in (None, datos.sur):
+        with pytest.raises(PermisoDenegado, match="Solo un operador"):
+            reservar(factory, settings, datos.admin, datos.norte, datos.acetaminofen, 1, solicitante=solicitante)
+    with factory() as session:
+        assert session.execute(select(func.count()).select_from(Reserva)).scalar_one() == 0
+    # El operador puede indicar explícitamente su propia sede.
+    assert reservar(factory, settings, datos.op_sur, datos.norte, datos.acetaminofen, 1,
                     solicitante=datos.sur).sede_solicitante_id == datos.sur
 
 

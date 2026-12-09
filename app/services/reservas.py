@@ -1,7 +1,7 @@
-"""Reservas entre sedes (PN-01, PN-01.A-E, PN-04, PT-02; todo APROBADO).
+"""Reservas entre sedes (PN-01, PN-01.A-E, PN-04, PT-02, D1-D5; todo APROBADO).
 
-En la fase 1 se implementan los servicios y sus pruebas; la API pública de
-reservas corresponde a la fase 2.
+Servicios de la fase 1, expuestos por la API HTTP de la fase 2
+(app/api/routers/reservas.py).
 
 Patrón de transición (PN-01.C):
 1. Leer las asignaciones (no cambian) SIN bloqueo.
@@ -41,8 +41,13 @@ from app.models.reservas import (
 )
 from app.repositories.existencias import bloquear_existencias, lotes_y_presentaciones
 from app.repositories.reservas import asignaciones_de, bloquear_reservas
-from app.schemas.reservas import AsignacionLeer, ReservaCrear, ReservaLeer
-from app.services.autorizacion import Actor, exigir_operador_de_sede
+from app.schemas.reservas import AsignacionLeer, ReservaConsultaLeer, ReservaCrear, ReservaLeer
+from app.services.autorizacion import (
+    Actor,
+    exigir_lectura_reserva,
+    exigir_operador_de_sede,
+    exigir_operador_solicitante,
+)
 from app.services.catalogo import exigir_presentacion_vendible, obtener_presentacion, obtener_sede
 from app.services.errores import (
     ErrorDominio,
@@ -156,21 +161,44 @@ def liberar_reserva(
     )
 
 
+# ------------------------------------------------------------------ consultar
+
+
+def _consulta(session: Session, actor: Actor, reloj: Reloj, reserva: Reserva) -> ReservaConsultaLeer:
+    exigir_lectura_reserva(actor, reserva.sede_solicitante_id, reserva.sede_recogida_id)
+    base = reserva_leer(session, reserva)
+    # D4: indicador calculado con el reloj de la BD; no cambia el estado persistido.
+    return ReservaConsultaLeer(**base.model_dump(), vencida=reloj.ahora >= reserva.expira_en)
+
+
+def consultar_reserva(session: Session, actor: Actor, reloj: Reloj, reserva_id: int) -> ReservaConsultaLeer:
+    """D1/D4: solo lectura, sin bloqueos; nunca expira ni libera existencias."""
+    reserva = session.get(Reserva, reserva_id)
+    if reserva is None:
+        raise NoEncontrado("Reserva no encontrada.", detalle={"reserva_id": reserva_id})
+    return _consulta(session, actor, reloj, reserva)
+
+
+def consultar_reserva_por_codigo(session: Session, actor: Actor, reloj: Reloj, codigo: str) -> ReservaConsultaLeer:
+    """D5: localiza la reserva por el código que presenta el cliente, con los
+    permisos de D1. Sin distinguir mayúsculas (los códigos se generan en mayúsculas)."""
+    normalizado = codigo.strip().upper()
+    reserva = session.execute(select(Reserva).where(Reserva.codigo == normalizado)).scalar_one_or_none()
+    if reserva is None:
+        raise NoEncontrado("Reserva no encontrada.", detalle={"codigo": normalizado})
+    return _consulta(session, actor, reloj, reserva)
+
+
 # ------------------------------------------------------------------ crear
 
 
 def crear_reserva(
     session: Session, actor: Actor, reloj: Reloj, vigencia_horas: int, datos: ReservaCrear
 ) -> ReservaLeer:
-    if actor.es_operador:
-        if datos.sede_solicitante_id not in (None, actor.sede_id):
-            raise PermisoDenegado("El operador solo puede reservar desde su propia sede.")
-        solicitante_id = actor.sede_id
-    else:
-        if datos.sede_solicitante_id is None:
-            raise ReglaNegocio("El administrador debe indicar la sede solicitante.")
-        solicitante_id = datos.sede_solicitante_id
-    assert solicitante_id is not None
+    # D2 (APROBADO 2026-12-09): solo un operador, desde su propia sede.
+    solicitante_id = exigir_operador_solicitante(actor)
+    if datos.sede_solicitante_id not in (None, solicitante_id):
+        raise PermisoDenegado("El operador solo puede reservar desde su propia sede.")
     obtener_sede(session, solicitante_id, exigir_activa=True)
     obtener_sede(session, datos.sede_recogida_id, exigir_activa=True)
     if solicitante_id == datos.sede_recogida_id:

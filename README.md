@@ -107,6 +107,21 @@ stock exigen `Idempotency-Key`.
 pytest                       # inicia un PostgreSQL embebido temporal
 TEST_DATABASE_URL=... pytest # o una base EXCLUSIVA de pruebas (se borra su esquema)
 ```
+Salvaguarda: con `TEST_DATABASE_URL` las pruebas se niegan a ejecutarse si el
+nombre de la base no termina en `_test` o si el servidor no es local. En CI
+(`CI=true`), `TEST_DATABASE_URL` es obligatoria.
+
+### Integración continua
+`.github/workflows/ci.yml` se ejecuta en cada Pull Request hacia `main`,
+incluidos los borradores: al abrirse, con cada push, al reabrirse y al marcarse
+como listo para revisión.
+- Python 3.12 y un servicio PostgreSQL 16 efímero con credenciales ficticias;
+  no usa secretos.
+- Verifica Alembic en una base aparte: `upgrade head`, `check`, `downgrade base`
+  y otra vez `upgrade head`.
+- Ejecuta toda la suite de pytest, incluidas las pruebas de concurrencia,
+  contra `stockalert_test`.
+- Permisos mínimos (`contents: read`). El reporte JUnit se conserva 7 días.
 
 ### Reglas de cierre de la fase 1 (aprobadas 2026-12-08)
 - **Presentaciones inactivas:** no se venden ni se entregan por reserva; no se

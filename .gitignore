@@ -111,3 +111,6 @@ desktop.ini
 
 # ===== Claude Code: configuración local personal =====
 .claude/settings.local.json
+
+# ===== Reportes de CI =====
+reporte-pruebas.xml

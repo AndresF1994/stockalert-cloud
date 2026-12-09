@@ -1,17 +1,22 @@
 """Infraestructura de pruebas con PostgreSQL REAL (nunca SQLite).
 
 - Si existe TEST_DATABASE_URL, se usa esa base. ATENCIÓN: su esquema se borra y
-  se recrea con las migraciones; use una base exclusiva para pruebas.
+  se recrea con las migraciones. Salvaguarda: el nombre de la base debe terminar
+  en "_test" y el servidor debe ser local (localhost, 127.0.0.1 o ::1); si no,
+  las pruebas se niegan a ejecutarse.
 - Si no, se inicia un PostgreSQL 16 embebido (pgserver) en un directorio temporal.
+  En CI (variable CI=true, la define GitHub Actions) TEST_DATABASE_URL es
+  obligatoria: nunca se cae en silencio al servidor embebido.
 """
 
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
 import psycopg
+from sqlalchemy.engine import make_url
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -46,9 +51,41 @@ def _a_sqlalchemy(uri: str) -> str:
     return uri.replace("postgresql://", "postgresql+psycopg://", 1)
 
 
+HOSTS_LOCALES = {"localhost", "127.0.0.1", "::1"}
+
+
+def validar_url_de_pruebas(url: str) -> str:
+    """Impide que la suite (que borra el esquema) apunte a una base que no sea
+    exclusivamente de pruebas."""
+    destino = make_url(url)
+    if not destino.drivername.startswith("postgresql"):
+        raise pytest.UsageError("TEST_DATABASE_URL debe apuntar a PostgreSQL.")
+    if not (destino.database or "").endswith("_test"):
+        raise pytest.UsageError(
+            f"TEST_DATABASE_URL debe usar una base cuyo nombre termine en '_test' "
+            f"(recibido: {destino.database!r}). Su esquema se BORRA durante las pruebas."
+        )
+    if destino.host not in HOSTS_LOCALES:
+        raise pytest.UsageError(
+            f"TEST_DATABASE_URL debe apuntar a un servidor local (recibido: {destino.host!r})."
+        )
+    return url
+
+
+def resolver_url_de_pruebas(entorno: Mapping[str, str]) -> str | None:
+    """Decide la base de pruebas SIN conectarse a nada. Devuelve la URL externa
+    validada, o None para usar el PostgreSQL embebido (solo fuera de CI)."""
+    externa = entorno.get("TEST_DATABASE_URL")
+    if externa:
+        return validar_url_de_pruebas(externa)
+    if entorno.get("CI", "").lower() == "true":
+        raise pytest.UsageError("En CI se requiere TEST_DATABASE_URL (servicio PostgreSQL del workflow).")
+    return None
+
+
 @pytest.fixture(scope="session")
 def database_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
-    externa = os.environ.get("TEST_DATABASE_URL")
+    externa = resolver_url_de_pruebas(os.environ)
     if externa:
         yield externa
         return

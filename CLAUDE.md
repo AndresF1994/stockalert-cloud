@@ -52,7 +52,19 @@ Una funcionalidad **solo** se considera terminada cuando:
    pasaron**, en local y en CI cuando exista. Para operaciones de riesgo, esto
    incluye pruebas de concurrencia e idempotencia (sección 6).
 3. Superó una **revisión** (de código y de reglas de este archivo) aprobada por
-   una persona del equipo.
+   una persona del equipo **distinta de quien la implementó**. Es el requisito
+   general siempre que haya más de un integrante.
+   - **Excepción con un único mantenedor:** mientras el proyecto tenga un solo
+     integrante, la revisión independiente puede sustituirse por una
+     **autorrevisión humana documentada en el PR**. Se exige todo lo siguiente:
+     - un comentario en el PR, identificado como autorrevisión del responsable
+       y no como aprobación independiente;
+     - pruebas locales ejecutadas y aprobadas, con su resultado;
+     - CI aprobado sobre el último commit;
+     - riesgos y verificaciones pendientes enumerados explícitamente.
+
+     La excepción no relaja el resto de criterios. Deja de aplicarse en cuanto
+     se incorpore otro integrante.
 4. No introduce secretos en el repositorio y actualiza la documentación
    afectada.
 

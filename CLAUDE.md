@@ -289,8 +289,13 @@ Detalle en `docs/01-alcance.md` §8.8.
 - **`AUTH_MODE=dev` solo en local y pruebas [APROBADO, fase 3 C2]**
   (`docs/01-alcance.md` §8.10): se rechaza con `ENVIRONMENT=cloud` o con
   variables de Cloud Run; `identity_platform` exige `GCP_PROJECT_ID`; sin
-  emulador en la nube; la API no arranca en `identity_platform` hasta C3 y
-  `X-Usuario-Uid` nunca sustituye al Bearer.
+  emulador en la nube; `X-Usuario-Uid` nunca sustituye al Bearer.
+- **Adaptador Bearer [fase 3 C3]** (`docs/01-alcance.md` §8.11 y
+  `docs/fase3-autenticacion.md`): en `identity_platform`, `Authorization:
+  Bearer` → verificador inyectado explícitamente en `create_app` → usuario
+  activo con rol y sede en PostgreSQL. Sin verificador real (C4) la API no
+  arranca; los verificadores simulados viven en `tests/` y solo se aceptan con
+  `ENVIRONMENT=test` fuera de Cloud Run.
 - **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
   §8.9):
   - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las

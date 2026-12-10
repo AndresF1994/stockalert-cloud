@@ -75,9 +75,10 @@ uvicorn app.main:create_app --factory --reload   # http://localhost:8000/docs
 Autenticación de desarrollo (`AUTH_MODE=dev`): cabecera `X-Usuario-Uid`. Solo
 se admite con `ENVIRONMENT=local` o `test`; la configuración se rechaza con
 `ENVIRONMENT=cloud` o si hay variables de Cloud Run (`K_SERVICE`,
-`CLOUD_RUN_JOB`, …). `AUTH_MODE=identity_platform` exige `GCP_PROJECT_ID`, pero
-la API todavía no arranca en ese modo (fase 3: el verificador de ID tokens es
-el cambio C3). Las operaciones que modifican stock exigen `Idempotency-Key`.
+`CLOUD_RUN_JOB`, …). `AUTH_MODE=identity_platform` exige `GCP_PROJECT_ID` y
+`Authorization: Bearer`, pero la API todavía no arranca en ese modo: falta el
+verificador real de ID tokens (fase 3, C4; ver `docs/fase3-autenticacion.md`).
+Las operaciones que modifican stock exigen `Idempotency-Key`.
 
 | Método | Ruta | Descripción |
 |---|---|---|

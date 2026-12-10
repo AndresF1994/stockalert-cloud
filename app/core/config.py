@@ -71,8 +71,8 @@ class Settings(BaseSettings):
     # - "dev": cabecera X-Usuario-Uid resuelta contra la tabla usuario. Solo con
     #   ENVIRONMENT=local o test y nunca dentro de Cloud Run.
     # - "identity_platform": Authorization: Bearer con ID token de Identity
-    #   Platform. Fase 3, C2: se reconoce y valida, pero la API se niega a
-    #   arrancar en este modo hasta que C3 implemente el verificador de tokens.
+    #   Platform. La API solo arranca con un verificador inyectado en
+    #   create_app (C3); el verificador real es el cambio C4.
     auth_mode: Literal["dev", "identity_platform"] = AUTH_MODE_DEV
 
     # ID del proyecto de GCP cuyo Identity Platform emite los tokens (audiencia
@@ -142,6 +142,12 @@ class Settings(BaseSettings):
                     f"(prefijo '{PREFIJO_PROYECTO_DEMO}'); no se admite en un entorno cloud."
                 )
         return self
+
+
+def es_entorno_cloud(settings: Settings) -> bool:
+    """ENVIRONMENT=cloud o cualquier variable de Cloud Run presente (mismo
+    criterio que la validación de Settings)."""
+    return settings.environment == "cloud" or bool(variables_cloud_run_presentes())
 
 
 @lru_cache

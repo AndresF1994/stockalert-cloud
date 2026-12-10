@@ -438,13 +438,32 @@ y `app/main.py`:
 | `dev` | Solo con `ENVIRONMENT=local` o `test`. Se rechaza al cargar la configuración con `ENVIRONMENT=cloud` o si existe cualquier variable de Cloud Run: `K_SERVICE`, `K_REVISION`, `K_CONFIGURATION` (servicios) o `CLOUD_RUN_JOB`, `CLOUD_RUN_EXECUTION`, `CLOUD_RUN_TASK_INDEX`, `CLOUD_RUN_TASK_ATTEMPT`, `CLOUD_RUN_TASK_COUNT` (jobs), aunque esté vacía |
 | `identity_platform` | Exige `GCP_PROJECT_ID` con formato de ID de proyecto de GCP, sin valor por defecto. Los proyectos `demo-*` del emulador se rechazan en un entorno cloud |
 | Emulador | `FIREBASE_AUTH_EMULATOR_HOST` (configuración o variable del proceso) se rechaza en un entorno cloud |
-| Arranque | Hasta que C3 implemente el verificador de ID tokens, `create_app` se niega a iniciar la API con `AUTH_MODE=identity_platform` |
+| Arranque | Sin un verificador de ID tokens inyectado (§8.11), `create_app` se niega a iniciar la API con `AUTH_MODE=identity_platform` |
 | Cabecera de desarrollo | `X-Usuario-Uid` solo identifica en modo `dev`; en cualquier otro modo toda petición responde 401 |
 
 Entorno cloud significa `ENVIRONMENT=cloud` o la presencia de variables de
 Cloud Run. Los scripts (por ejemplo, `scripts.expirar_reservas`) no crean la
 API y no usan la cabecera de desarrollo, por lo que pueden cargar la
 configuración `identity_platform`.
+
+### 8.11 Adaptador de autenticación Bearer, fase 3 (C3)
+
+Implementación en `app/core/seguridad.py`, `app/api/deps.py` y `app/main.py`.
+Detalle técnico y guía para C4: `docs/fase3-autenticacion.md`.
+
+| Regla | Comportamiento |
+|---|---|
+| Modo `dev` | Sin cambios: `X-Usuario-Uid` (solo local y pruebas, §8.10). No admite verificador |
+| Modo `identity_platform` | Un único `Authorization: Bearer <token>` → verificador → `usuario.activo`, rol y sede en PostgreSQL. `X-Usuario-Uid` se ignora siempre |
+| Rechazos | 401 con `WWW-Authenticate: Bearer` (sin credenciales), `Bearer error="invalid_request"` (malformado, vacío o duplicado) o `Bearer error="invalid_token"` (rechazado por el verificador, uid desconocido, inactivo o sin rol). Mensaje genérico, sin token ni uid |
+| Fallo interno del verificador | 503 `AUTENTICACION_NO_DISPONIBLE`, sin detalles; la excepción original se descarta |
+| Inyección | Solo explícita: `create_app(settings, verificador=...)`. Ninguna variable de entorno elige el verificador |
+| Simuladores | Solo en `tests/` (fuera de la imagen Docker), con `es_simulado = True`; `create_app` los rechaza salvo con `ENVIRONMENT=test` fuera de Cloud Run |
+| Arranque | Sin verificador, `identity_platform` no arranca. Hasta C4 no existe verificador real, por lo que ninguna instancia cloud puede iniciarse en este modo |
+| Limitación (C4) | `es_simulado = False` es una declaración, no una prueba criptográfica; C4 debe exigir el verificador real concreto en la nube (`docs/fase3-autenticacion.md` §2.1) |
+
+Autorización por rol y sede (PN-02, C1) y reglas de reservas (D1–D5) sin
+cambios: el actor resuelto es el mismo en ambos modos.
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

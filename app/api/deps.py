@@ -8,7 +8,13 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.config import AUTH_MODE_DEV, Settings
+from app.core.config import AUTH_MODE_DEV, AUTH_MODE_IDENTITY_PLATFORM, Settings
+from app.core.seguridad import (
+    CredencialesBearerInvalidas,
+    VerificadorIdToken,
+    extraer_token_bearer,
+    verificar_token,
+)
 from app.services.autorizacion import Actor, resolver_actor
 from app.services.errores import NoAutenticado
 from app.services.idempotencia import ejecutar_idempotente
@@ -37,23 +43,51 @@ def obtener_session(
         session.close()
 
 
-def obtener_actor(
-    factory: Annotated[sessionmaker[Session], Depends(obtener_session_factory)],
-    settings: Annotated[Settings, Depends(obtener_settings)],
-    x_usuario_uid: Annotated[
-        str | None,
-        Header(alias="X-Usuario-Uid", description="Solo AUTH_MODE=dev: uid del usuario (fase 3: token de Identity Platform)."),
-    ] = None,
-) -> Actor:
-    # Defensa en profundidad (C2): la cabecera de desarrollo solo identifica en
-    # AUTH_MODE=dev. En cualquier otro modo se ignora y, mientras C3 no
-    # implemente el verificador de ID tokens, toda petición queda sin autenticar.
-    if settings.auth_mode != AUTH_MODE_DEV:
-        raise NoAutenticado("Autenticación no disponible: se requiere un token Bearer válido.")
+def obtener_verificador(request: Request) -> VerificadorIdToken | None:
+    """Verificador inyectado explícitamente en `create_app`; None si no hay."""
+    return getattr(request.app.state, "verificador_token", None)
+
+
+def _actor_dev(factory: sessionmaker[Session], uid: str | None) -> Actor:
+    """AUTH_MODE=dev (solo local y pruebas, C2): uid por X-Usuario-Uid."""
     # Sesión propia y breve: las escrituras abren su propia transacción y no
     # deben convivir con una segunda conexión retenida por la petición.
     with factory() as session:
-        return resolver_actor(session, x_usuario_uid)
+        return resolver_actor(session, uid)
+
+
+def _actor_identity_platform(
+    factory: sessionmaker[Session], verificador: VerificadorIdToken | None, request: Request
+) -> Actor:
+    """AUTH_MODE=identity_platform: Authorization: Bearer → verificador →
+    usuario activo con rol y sede en PostgreSQL. X-Usuario-Uid no interviene."""
+    token = extraer_token_bearer(request.headers.getlist("authorization"))
+    identidad = verificar_token(verificador, token)
+    with factory() as session:
+        try:
+            return resolver_actor(session, identidad.uid)
+        except NoAutenticado:
+            # Usuario desconocido, inactivo o sin rol: mismo 401 genérico, sin uid.
+            raise CredencialesBearerInvalidas() from None
+
+
+def obtener_actor(
+    request: Request,
+    factory: Annotated[sessionmaker[Session], Depends(obtener_session_factory)],
+    settings: Annotated[Settings, Depends(obtener_settings)],
+    verificador: Annotated[VerificadorIdToken | None, Depends(obtener_verificador)],
+    x_usuario_uid: Annotated[
+        str | None,
+        Header(alias="X-Usuario-Uid", description="Solo AUTH_MODE=dev: uid del usuario. Se ignora en "
+               "AUTH_MODE=identity_platform, que exige Authorization: Bearer."),
+    ] = None,
+) -> Actor:
+    if settings.auth_mode == AUTH_MODE_DEV:
+        return _actor_dev(factory, x_usuario_uid)
+    if settings.auth_mode == AUTH_MODE_IDENTITY_PLATFORM:
+        return _actor_identity_platform(factory, verificador, request)
+    # Fallo cerrado ante cualquier otro valor.
+    raise CredencialesBearerInvalidas()
 
 
 def obtener_reloj(

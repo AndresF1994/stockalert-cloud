@@ -1,15 +1,15 @@
 # Fase 3 — Autenticación con Identity Platform
 
 Documento técnico de la fase 3. Las decisiones aprobadas están en
-`docs/01-alcance.md` (§8.9 a §8.14) y en `CLAUDE.md` §5. Lo marcado como
+`docs/01-alcance.md` (§8.9 a §8.15) y en `CLAUDE.md` §5. Lo marcado como
 **[POR VERIFICAR]** no se ha comprobado contra la documentación oficial ni con
 pruebas y no debe darse por cierto. Lo marcado **[VERIFICADO EN EL CÓDIGO]** se
 comprobó leyendo el código de `firebase-admin` 7.8.0 instalado y con pruebas
 locales.
 
-> **No está listo para producción.** Faltan auditoría (C7), el frontend de
-> inscripción y desafío TOTP (fase 5) y la verificación con Identity Platform
-> real (§6.3 y §7.6).
+> **No está listo para producción.** Faltan el frontend de inscripción y
+> desafío TOTP (fase 5) y la verificación con Identity Platform real (§6.3 y
+> §7.6).
 
 ## 1. Flujo de una petición (`AUTH_MODE=identity_platform`)
 
@@ -147,9 +147,9 @@ Run para `get_user` (lectura de usuarios de Identity Platform).
 - Orden en `obtener_actor` (`app/api/deps.py`):
   1. Bearer → verificación criptográfica (C3/C4). Token ausente o inválido → **401**.
   2. `exigir_mfa_totp` (`app/core/seguridad.py`). Sin evidencia de TOTP →
-     **403 `MFA_REQUERIDO`**. Todavía no se ha consultado PostgreSQL: el
-     resultado no revela si el `uid` existe, ni se llega a ninguna operación de
-     negocio.
+     **403 `MFA_REQUERIDO`**. No se resuelve el usuario en PostgreSQL (desde C7
+     solo se inserta el evento de auditoría): el resultado no revela si el
+     `uid` existe, ni se llega a ninguna operación de negocio.
   3. Usuario activo con rol y sede en PostgreSQL (sin cambios) → 401 si no.
   4. Autorización del endpoint (PN-02, C1, D1–D5, sin cambios).
 - Única evidencia admitida: `firebase.sign_in_second_factor` del ID token
@@ -290,3 +290,41 @@ concurrente. La revocación en Identity Platform, en
 - Sin límite de sesiones simultáneas por usuario.
 - Cada petición autenticada escribe en `sesion` (registro de actividad).
 - Documentación de cookies, Bearer y errores en OpenAPI: C8.
+
+## 8. Auditoría de seguridad (C7)
+
+Reutiliza `operacion_auditoria` y `auditar()` (`app/services/registro.py`); la
+tabla ya es inmutable (trigger que impide UPDATE y DELETE).
+
+| Evento (`operacion`) | Resultado | Cuándo | Transacción |
+|---|---|---|---|
+| `SESION_CREADA` | EXITO | `POST /sesiones` (detalle: factor y si reemplaza otra sesión) | La misma de la sesión |
+| `SESION_CERRADA` / `SESION_REVOCADA` | EXITO | Cierre de la sesión actual / revocación individual | La misma |
+| `SESIONES_REVOCADAS` | EXITO | Revocación total (detalle: número revocado) | La misma |
+| `INICIO_SESION_RECHAZADO` | RECHAZO | Identidad **verificada** rechazada: `MFA_REQUERIDO`, `AUTENTICACION_RECIENTE_REQUERIDA`, `USUARIO_NO_HABILITADO` (detalle: motivo y uid) | Propia |
+| `CSRF_RECHAZADO` | RECHAZO | Sesión válida con CSRF ausente o erróneo (detalle: método y ruta) | Propia |
+| `AUTORIZACION_DENEGADA` | RECHAZO | Escritura denegada a un usuario autenticado (403 `PERMISO_DENEGADO`; detalle: método, ruta, código) | Propia |
+
+Las operaciones administrativas y de inventario ya se auditaban (fase 1–2) y no
+cambian.
+
+- **Sin secretos:** `auditar` rechaza (`DetalleSensible`) cualquier clave de
+  `detalle` que contenga `token`, `cookie`, `csrf`, `secret`, `password`,
+  `contrase`, `authorization` o `totp_secret`, también anidada. Los tokens
+  Bearer, el valor de las cookies, el token CSRF y los secretos TOTP (que el
+  backend nunca recibe) no se registran.
+- **Tokens no verificados** (Bearer ausente, mal formado o rechazado): solo un
+  aviso en el log, sin token; no se escribe en PostgreSQL para no amplificar
+  peticiones anónimas. Fallo del verificador: error en el log.
+- **Fallos:** los eventos de éxito comparten transacción con la operación (sin
+  auditoría no hay sesión ni revocación). Los rechazos usan una transacción
+  propia; si la auditoría falla se registra un error en el log y se mantiene el
+  rechazo original.
+- **Lecturas denegadas** no se auditan: depende de PN-11 (PENDIENTE).
+- **Acceso:** no hay endpoint de consulta de la auditoría (no amplía la
+  superficie pública).
+
+Riesgos pendientes: el trigger no impide `TRUNCATE` ni a un rol con privilegios
+de propietario; la integridad completa exige que la API use un rol de base de
+datos sin `TRUNCATE`, `UPDATE`, `DELETE` ni DDL sobre la tabla (configuración de
+Cloud SQL e IAM, pendiente). Retención de la auditoría: PN-11.

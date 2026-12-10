@@ -6,9 +6,12 @@ from sqlalchemy import text
 
 from app.api.routers import catalogo, disponibilidad, reservas, sedes, sesiones
 from app.core.config import AUTH_MODE_DEV, AUTH_MODE_IDENTITY_PLATFORM, Settings, es_entorno_cloud, get_settings
-from app.core.seguridad import VerificadorIdToken
+from app.api.deps import METODOS_SEGUROS
+from app.core.seguridad import MfaRequerido, VerificadorIdToken
 from app.db.session import crear_engine, crear_session_factory
-from app.services.errores import ErrorDominio
+from app.services.errores import ErrorDominio, PermisoDenegado
+from app.services.registro import auditar_rechazo
+from app.services.sesiones import CsrfInvalido
 
 
 class AutenticacionNoDisponible(RuntimeError):
@@ -69,6 +72,24 @@ def exigir_autenticacion_operativa(
     )
 
 
+def _auditar_denegacion(request: Request, error: ErrorDominio) -> None:
+    """C7: una escritura denegada por las reglas de autorización a un usuario
+    autenticado queda auditada (transacción propia; un fallo de auditoría no
+    altera la respuesta). Las lecturas denegadas no se auditan: la auditoría de
+    lecturas depende de PN-11 (PENDIENTE). MFA y CSRF tienen su propio evento."""
+    actor = getattr(request.state, "actor", None)
+    if (
+        actor is None
+        or request.method in METODOS_SEGUROS
+        or not isinstance(error, PermisoDenegado)
+        or isinstance(error, (MfaRequerido, CsrfInvalido))
+    ):
+        return
+    auditar_rechazo(request.app.state.session_factory, actor=actor, operacion="AUTORIZACION_DENEGADA",
+                    entidad="endpoint", sede_id=actor.sede_id,
+                    detalle={"metodo": request.method, "ruta": request.url.path[:200], "codigo": error.codigo})
+
+
 def create_app(settings: Settings | None = None, *, verificador: VerificadorIdToken | None = None) -> FastAPI:
     """`verificador` es la ÚNICA vía de inyección del verificador de ID tokens:
     explícita, en código. Ninguna variable de entorno lo selecciona. Sin
@@ -87,7 +108,8 @@ def create_app(settings: Settings | None = None, *, verificador: VerificadorIdTo
     app.state.verificador_token = verificador
 
     @app.exception_handler(ErrorDominio)
-    def _error_dominio(_request: Request, error: ErrorDominio) -> JSONResponse:
+    def _error_dominio(request: Request, error: ErrorDominio) -> JSONResponse:
+        _auditar_denegacion(request, error)
         # Los 401 de POST /sesiones (Bearer) añaden WWW-Authenticate (RFC 6750).
         cabeceras = getattr(error, "cabeceras", None)
         return JSONResponse(status_code=error.status_code, content=error.a_dict(), headers=cabeceras)

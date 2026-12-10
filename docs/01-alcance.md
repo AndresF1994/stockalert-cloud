@@ -469,7 +469,7 @@ cambios: el actor resuelto es el mismo en ambos modos.
 
 Implementación en `app/core/identity_platform.py` y `app/main.py`; detalle en
 `docs/fase3-autenticacion.md`. **La aplicación aún no está lista para
-producción**: MFA (C5, §8.13) y sesiones (C6, §8.14) ya están implementados; faltan auditoría (C7) y la verificación con Identity Platform real.
+producción**: MFA (C5, §8.13) y sesiones (C6, §8.14) ya están implementados, con auditoría (C7, §8.15); falta la verificación con Identity Platform real.
 
 | Regla | Comportamiento |
 |---|---|
@@ -513,6 +513,18 @@ inactividad máxima de 15 minutos. Detalle en `docs/fase3-autenticacion.md` §7.
 | CSRF | `X-CSRF-Token` obligatorio en métodos no seguros (403 `CSRF_INVALIDO`) |
 | Revocación | Sesión actual, una sesión propia o todas; la de otros usuarios queda para C9 |
 | Sin cambios | Modo `dev`, PN-02, C1 y D1–D5 |
+
+### 8.15 Auditoría de seguridad, fase 3 (C7)
+
+Reutiliza `operacion_auditoria` (inmutable). Detalle en
+`docs/fase3-autenticacion.md` §8.
+
+| Regla | Comportamiento |
+|---|---|
+| Eventos | Creación, cierre y revocación de sesiones; rechazos de inicio de sesión con identidad verificada (MFA, autenticación no reciente, usuario no habilitado); CSRF rechazado; escrituras denegadas por autorización |
+| Secretos | Nunca tokens, cookies, CSRF, contraseñas ni secretos TOTP; `auditar` rechaza esas claves |
+| Fallos | Éxitos en la misma transacción (sin auditoría no hay operación); rechazos en transacción propia sin alterar la respuesta |
+| Fuera de alcance | Lecturas denegadas y retención (PN-11, PENDIENTE); consulta de la auditoría por API |
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

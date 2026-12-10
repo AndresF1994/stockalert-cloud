@@ -8,6 +8,7 @@ AUTH_MODE=identity_platform.
 - El resto usa la cookie de sesión; los métodos no seguros exigen X-CSRF-Token.
 """
 
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -24,7 +25,9 @@ from app.api.deps import (
 )
 from app.core.seguridad import (
     CredencialesBearerInvalidas,
+    MfaRequerido,
     VerificadorIdToken,
+    VerificadorNoDisponible,
     exigir_mfa_totp,
     extraer_token_bearer,
     verificar_token,
@@ -34,9 +37,11 @@ from app.schemas.comun import ErrorLeer
 from app.schemas.sesiones import SesionCreadaLeer, SesionesRevocadasLeer, SesionLeer
 from app.services import sesiones
 from app.services.errores import NoAutenticado
+from app.services.registro import auditar_rechazo
 from app.services.transaccion import ejecutar_transaccion
 
 router = APIRouter(prefix="/sesiones", tags=["sesiones"])
+log = logging.getLogger(__name__)
 
 _SIN_CACHE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 _ATRIBUTOS_COOKIE = {"path": "/", "secure": True, "samesite": "strict"}
@@ -72,9 +77,28 @@ def crear_sesion(
     settings: SettingsDep,
     verificador: Annotated[VerificadorIdToken | None, Depends(obtener_verificador)],
 ) -> JSONResponse:
-    token = extraer_token_bearer(request.headers.getlist("authorization"))
-    identidad = verificar_token(verificador, token)  # 401 / 503
-    exigir_mfa_totp(identidad)  # 403 MFA_REQUERIDO, antes de consultar PostgreSQL
+    try:
+        token = extraer_token_bearer(request.headers.getlist("authorization"))
+        identidad = verificar_token(verificador, token)  # 401 / 503
+    except CredencialesBearerInvalidas:
+        # Identidad NO verificada: solo log (sin token ni datos de la petición).
+        # No se escribe en PostgreSQL para no amplificar peticiones anónimas.
+        log.warning("Inicio de sesión rechazado: credenciales Bearer no válidas")
+        raise
+    except VerificadorNoDisponible:
+        log.error("Inicio de sesión no disponible: fallo del verificador de identidad")
+        raise
+
+    def _rechazo(motivo: str) -> None:
+        # Identidad verificada criptográficamente: se audita en PostgreSQL.
+        auditar_rechazo(factory, actor=None, operacion="INICIO_SESION_RECHAZADO", entidad="autenticacion",
+                        detalle={"motivo": motivo, "uid": identidad.uid})
+
+    try:
+        exigir_mfa_totp(identidad)  # 403 MFA_REQUERIDO, antes de resolver el usuario
+    except MfaRequerido:
+        _rechazo("MFA_REQUERIDO")
+        raise
 
     def _crear(session: Session):  # type: ignore[no-untyped-def]
         try:
@@ -92,7 +116,15 @@ def crear_sesion(
             # Usuario desconocido, inactivo o sin rol: mismo 401 genérico, sin uid.
             raise CredencialesBearerInvalidas() from None
 
-    _actor, nueva = ejecutar_transaccion(factory, _crear, reintentos_interbloqueo=settings.reintentos_interbloqueo)
+    try:
+        _actor, nueva = ejecutar_transaccion(factory, _crear,
+                                             reintentos_interbloqueo=settings.reintentos_interbloqueo)
+    except sesiones.AutenticacionRecienteRequerida:
+        _rechazo("AUTENTICACION_RECIENTE_REQUERIDA")
+        raise
+    except CredencialesBearerInvalidas:
+        _rechazo("USUARIO_NO_HABILITADO")
+        raise
     cuerpo = SesionCreadaLeer(
         csrf_token=nueva.csrf,
         inactividad_maxima_segundos=int(sesiones.INACTIVIDAD_MAXIMA.total_seconds()),

@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from app.models import Sesion
 from app.services.autorizacion import Actor, resolver_actor
 from app.services.errores import NoAutenticado, NoEncontrado, PermisoDenegado
+from app.services.registro import auditar
 
 INACTIVIDAD_MAXIMA = timedelta(minutes=15)  # APROBADO (decisión 5 de la fase 3)
 DURACION_MAXIMA = timedelta(hours=12)  # PROVISIONAL: duración absoluta de una sesión
@@ -54,6 +55,9 @@ class CsrfInvalido(PermisoDenegado):
 
     def __init__(self, mensaje: str = "Falta el token CSRF o no corresponde a la sesión.") -> None:
         super().__init__(mensaje)
+        # Para auditar el rechazo (C7); nunca se devuelven al cliente.
+        self.usuario_id: int | None = None
+        self.sesion_id: int | None = None
 
 
 class AutenticacionRecienteRequerida(NoAutenticado):
@@ -114,14 +118,15 @@ def crear_sesion(
     if autenticado_en is None or ahora - autenticado_en > ANTIGUEDAD_MAXIMA_AUTENTICACION:
         raise AutenticacionRecienteRequerida()
     actor = resolver_actor(session, uid)
+    reemplazadas = 0
     if secreto_bien_formado(secreto_anterior):
         # Un nuevo inicio de sesión en el mismo navegador sustituye la sesión anterior.
-        session.execute(
+        reemplazadas = session.execute(
             update(Sesion)
             .where(Sesion.hash_identificador == _hash(secreto_anterior), Sesion.revocada_en.is_(None))  # type: ignore[arg-type]
             .values(revocada_en=func.clock_timestamp(), motivo_revocacion="REEMPLAZADA")
             .execution_options(synchronize_session=False)
-        )
+        ).rowcount  # type: ignore[attr-defined]
     secreto, csrf = secrets.token_urlsafe(BYTES_SECRETO), secrets.token_urlsafe(BYTES_SECRETO)
     sesion = Sesion(
         usuario_id=actor.usuario_id,
@@ -136,6 +141,9 @@ def crear_sesion(
     session.add(sesion)
     session.flush()
     session.refresh(sesion)
+    auditar(session, actor=actor, operacion="SESION_CREADA", entidad="sesion", entidad_id=sesion.id,
+            sede_id=actor.sede_id, detalle={"segundo_factor": segundo_factor,
+                                            "reemplaza_sesion_anterior": bool(reemplazadas)})
     return actor, SesionNueva(sesion=sesion, secreto=secreto, csrf=csrf)
 
 
@@ -158,7 +166,9 @@ def validar_sesion(
     if fila is None:
         raise SesionInvalida()
     if exigir_csrf and not (secreto_bien_formado(csrf) and hmac.compare_digest(_hash(csrf), fila.hash_csrf)):  # type: ignore[arg-type]
-        raise CsrfInvalido()
+        error = CsrfInvalido()
+        error.usuario_id, error.sesion_id = fila.usuario_id, fila.id
+        raise error
     # Usuario activo con rol en CADA petición; la sesión sigue ligada al uid del token.
     actor = resolver_actor(session, fila.uid_externo)
     if actor.usuario_id != fila.usuario_id:
@@ -187,6 +197,8 @@ def revocar_sesion(session: Session, actor: Actor, sesion_id: int, *, motivo: st
     )
     if resultado.rowcount == 0:  # type: ignore[attr-defined]
         raise NoEncontrado("Sesión no encontrada.")
+    auditar(session, actor=actor, operacion="SESION_CERRADA" if motivo == "CIERRE" else "SESION_REVOCADA",
+            entidad="sesion", entidad_id=sesion_id, sede_id=actor.sede_id, detalle={"motivo": motivo})
 
 
 def revocar_todas(session: Session, actor: Actor) -> int:
@@ -196,4 +208,7 @@ def revocar_todas(session: Session, actor: Actor) -> int:
         .values(revocada_en=func.clock_timestamp(), motivo_revocacion="REVOCACION_TOTAL")
         .execution_options(synchronize_session=False)
     )
-    return int(resultado.rowcount)  # type: ignore[attr-defined]
+    revocadas = int(resultado.rowcount)  # type: ignore[attr-defined]
+    auditar(session, actor=actor, operacion="SESIONES_REVOCADAS", entidad="usuario", entidad_id=actor.usuario_id,
+            sede_id=actor.sede_id, detalle={"motivo": "REVOCACION_TOTAL", "revocadas": revocadas})
+    return revocadas

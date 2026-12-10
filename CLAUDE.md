@@ -310,6 +310,10 @@ Detalle en `docs/01-alcance.md` §8.8.
   SameSite=Strict) y `X-CSRF-Token` en métodos no seguros. Inactividad máxima de
   15 minutos con el reloj de la BD, sin renovar sesiones vencidas; secretos solo
   como SHA-256; revocación individual y total.
+- **Auditoría de seguridad [fase 3 C7]** (`docs/01-alcance.md` §8.15): sesiones,
+  rechazos de inicio de sesión verificados, CSRF y escrituras denegadas se
+  registran en `operacion_auditoria`. Nunca auditar tokens, cookies, CSRF,
+  contraseñas ni secretos TOTP (`auditar` rechaza esas claves).
 - **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
   §8.9):
   - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las

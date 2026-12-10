@@ -13,6 +13,7 @@ from app.core.seguridad import VerificadorIdToken
 from app.services import sesiones
 from app.services.autorizacion import Actor, resolver_actor
 from app.services.idempotencia import ejecutar_idempotente
+from app.services.registro import auditar_rechazo
 from app.services.reloj import Reloj, reloj_bd
 from app.services.transaccion import ejecutar_transaccion
 
@@ -66,13 +67,21 @@ def _actor_sesion(factory: sessionmaker[Session], request: Request) -> Actor:
     token verificado, reciente y con MFA TOTP (POST /sesiones). Ni el Bearer ni
     X-Usuario-Uid autentican aquí."""
     exigir_csrf = request.method not in METODOS_SEGUROS
-    with factory() as session, session.begin():
-        actor, sesion_id = sesiones.validar_sesion(
-            session,
-            request.cookies.get(COOKIE_SESION),
-            exigir_csrf=exigir_csrf,
-            csrf=request.headers.get(CABECERA_CSRF) if exigir_csrf else None,
-        )
+    try:
+        with factory() as session, session.begin():
+            actor, sesion_id = sesiones.validar_sesion(
+                session,
+                request.cookies.get(COOKIE_SESION),
+                exigir_csrf=exigir_csrf,
+                csrf=request.headers.get(CABECERA_CSRF) if exigir_csrf else None,
+            )
+    except sesiones.CsrfInvalido as error:
+        # C7: sesión válida con CSRF ausente o erróneo (posible ataque). La
+        # validación ya se revirtió; la auditoría va en su propia transacción.
+        auditar_rechazo(factory, actor=None, usuario_id=error.usuario_id, operacion="CSRF_RECHAZADO",
+                        entidad="sesion", entidad_id=error.sesion_id,
+                        detalle={"metodo": request.method, "ruta": request.url.path[:200]})
+        raise
     request.state.sesion_id = sesion_id
     return actor
 
@@ -88,11 +97,14 @@ def obtener_actor(
     ] = None,
 ) -> Actor:
     if settings.auth_mode == AUTH_MODE_DEV:
-        return _actor_dev(factory, x_usuario_uid)
-    if settings.auth_mode == AUTH_MODE_IDENTITY_PLATFORM:
-        return _actor_sesion(factory, request)
-    # Fallo cerrado ante cualquier otro valor.
-    raise sesiones.SesionInvalida()
+        actor = _actor_dev(factory, x_usuario_uid)
+    elif settings.auth_mode == AUTH_MODE_IDENTITY_PLATFORM:
+        actor = _actor_sesion(factory, request)
+    else:
+        # Fallo cerrado ante cualquier otro valor.
+        raise sesiones.SesionInvalida()
+    request.state.actor = actor  # C7: para auditar rechazos de autorización
+    return actor
 
 
 def obtener_reloj(

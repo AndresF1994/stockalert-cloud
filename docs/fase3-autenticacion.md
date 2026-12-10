@@ -458,3 +458,8 @@ operativo (por ejemplo, el único perdió su TOTP):
 - Conciliación manual de cuentas huérfanas en Identity Platform
   (`EMPLEADO_CREACION_INCONSISTENTE`); no hay tarea automática.
 - El ID token de Google se solicita en cada llamada (sin caché).
+
+## 11. IAM y despliegue (C10)
+
+Matriz IAM, roles de base de datos, secretos, auditoría, costes y pasos de
+despliegue: `docs/fase3-iam-despliegue.md`.

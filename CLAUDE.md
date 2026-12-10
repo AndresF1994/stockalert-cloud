@@ -322,6 +322,10 @@ Detalle en `docs/01-alcance.md` §8.8.
   administrador global. El servicio público nunca importa `app.admin` ni llama a
   la gestión de cuentas de Identity Platform. Nunca crear un bypass de MFA ni
   una recuperación automática del último administrador.
+- **IAM y base de datos [fase 3 C10]** (`docs/fase3-iam-despliegue.md`): una
+  cuenta de servicio por componente; la aplicación nunca es propietaria de las
+  tablas ni tiene DELETE, TRUNCATE o DDL (`scripts/sql/roles_produccion.sql`).
+  Al añadir una tabla, actualizar ese script (la prueba lo exige).
 - **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
   §8.9):
   - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las

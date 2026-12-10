@@ -550,6 +550,20 @@ Detalle en `docs/fase3-autenticacion.md` §10.
 | MFA | La recuperación nunca concede acceso sin TOTP; el SDK de Python no gestiona MFA: se usa la API REST de Identity Toolkit **[POR VERIFICAR]** |
 | Último administrador | Procedimiento manual de emergencia con dos personas, fuera de la aplicación |
 
+### 8.18 IAM, roles de base de datos y despliegue, fase 3 (C10)
+
+Detalle en `docs/fase3-iam-despliegue.md`. Preparación documental y de código;
+**ningún recurso de GCP creado**.
+
+| Regla | Comportamiento |
+|---|---|
+| Cuentas de servicio | Una por componente, sin claves JSON |
+| `firebaseauth.users.get` | `sa-api-publica` (revocación al crear sesiones) y `sa-admin-identidades` |
+| Gestión de cuentas | `users.create`, `users.update` y `users.delete` solo para `sa-admin-identidades` |
+| Servicio privado | `--no-allow-unauthenticated`; `roles/run.invoker` solo para `sa-api-publica` |
+| Base de datos | `scripts/sql/roles_produccion.sql`: sin DELETE, TRUNCATE ni DDL; auditoría solo SELECT e INSERT; probado ejecutando ambos servicios con esos roles |
+| Pendiente | Verificación en GCP real, ingress interno del servicio privado, retención de respaldos y auditoría (PN-11) |
+
 ## 9. Supuestos (pendientes de validación, PN-12)
 
 - Las tres sedes comparten catálogo y una única base de datos central

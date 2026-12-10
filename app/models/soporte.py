@@ -102,6 +102,22 @@ class OutboxEvento(Base):
     )
 
 
+class EventoProcesado(Base):
+    """F4-3: eventos ya aplicados por el consumidor (desduplicación). Se inserta
+    en la misma transacción que el efecto del evento."""
+
+    __tablename__ = "evento_procesado"
+
+    evento_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    tipo_evento: Mapped[str] = mapped_column(String(80))
+    resultado: Mapped[str] = mapped_column(String(20))
+    procesado_en: Mapped[datetime] = marca_tiempo()
+
+    __table_args__ = (
+        CheckConstraint("resultado IN ('PROCESADO', 'IGNORADO')", name="resultado_valido"),
+    )
+
+
 class StockMinimo(Base):
     """PN-03 (APROBADO): mínimo por (sede, presentación)."""
 

@@ -14,6 +14,7 @@ from app.models.reservas import Reserva, ReservaAsignacion, ReservaHistorial
 from app.models.seguridad import AsignacionRol, Sesion, Usuario
 from app.models.soporte import (
     Alerta,
+    EventoProcesado,
     Idempotencia,
     OperacionAuditoria,
     OutboxEvento,
@@ -22,6 +23,7 @@ from app.models.soporte import (
 
 __all__ = [
     "Alerta",
+    "EventoProcesado",
     "AsignacionRol",
     "Base",
     "BloqueoExistencia",

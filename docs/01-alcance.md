@@ -572,6 +572,11 @@ Detalle en `docs/fase3-iam-despliegue.md`. Preparación documental y de código;
 | F4-1 | Evaluación idempotente por (sede, presentación), serializada con un bloqueo de aviso; nunca modifica inventario ni reservas | Implementado |
 | F4-2 | Publicador del outbox (`app/services/publicador_outbox.py`) con adaptador inyectable: entrega **al menos una vez** (marca publicado solo tras la confirmación del transporte; un fallo posterior produce un duplicado, nunca una pérdida), `FOR UPDATE SKIP LOCKED` para instancias concurrentes, reintentos sin límite con espera exponencial acotada (30 s a 1 h) y sin orden global garantizado. Migración `0004` (columnas nuevas) | Implementado; transporte y ejecución pendientes de PT-03 |
 | F4-2 | Rol de BD `stockalert_publicador`: solo lee el outbox y actualiza sus columnas de estado | Implementado (`scripts/sql/roles_produccion.sql`) |
+| F4-3 | Consumidor independiente del transporte (`app/services/consumidor_eventos.py`): reevalúa el stock mínimo de los pares (sede, presentación) afectados por `INVENTARIO_ACTUALIZADO`, `RESERVA_*` y `LOTE_BLOQUEADO`/`LOTE_DESBLOQUEADO` | Implementado |
+| F4-3 | Idempotencia: el id del evento se registra en `evento_procesado` (migración `0005`) en la misma transacción que su efecto; duplicados y copias concurrentes no repiten nada; un fallo deshace también el registro y permite el reintento. Tipos no admitidos: `IGNORADO`. Mensajes mal formados: `EventoInvalido` (no reintentar) | Implementado |
+| F4-3 | El desbloqueo de un lote emite `LOTE_DESBLOQUEADO` (antes no dejaba evento, contra PN-03) | Implementado |
+| F4-3 | Rol de BD `stockalert_consumidor`: lee inventario y umbrales; solo escribe `alerta` y `evento_procesado` | Implementado |
+| Pendiente | Transporte Pub/Sub, endpoint o worker, seguridad del remitente (OIDC/IAM), tema de mensajes fallidos y retención de `evento_procesado`: PT-03. Cambios de catálogo (activar o desactivar una presentación) y de umbrales no emiten eventos: los cubrirá la conciliación (F4-4, PN-03.P2) | Pendiente |
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

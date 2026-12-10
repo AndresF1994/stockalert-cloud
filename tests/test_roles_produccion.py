@@ -25,7 +25,7 @@ from tests.test_autenticacion_bearer import _entorno_limpio, settings_ip  # noqa
 from tests.verificador_simulado import VerificadorSimulado
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "sql" / "roles_produccion.sql"
-ROLES = ("stockalert_api", "stockalert_admin", "stockalert_publicador")
+ROLES = ("stockalert_api", "stockalert_admin", "stockalert_publicador", "stockalert_consumidor")
 SOLO_ALTA = {"movimiento", "movimiento_detalle", "bloqueo_existencia", "reserva_historial", "operacion_auditoria",
              "outbox_evento"}
 
@@ -77,7 +77,9 @@ def test_matriz_de_privilegios(roles):
     with roles.connect() as c:
         for tabla in tablas:
             # Toda tabla está cubierta por el script (una tabla nueva sin GRANT falla aquí).
-            assert privilegio(c, "stockalert_api", tabla, "SELECT"), tabla
+            # Todas salvo la desduplicación del consumidor las usa el servicio público.
+            assert privilegio(c, "stockalert_api", tabla, "SELECT") == (tabla != "evento_procesado"), tabla
+            assert any(privilegio(c, rol, tabla, "SELECT") for rol in ROLES), tabla
             for rol in ROLES:
                 for permiso in ("DELETE", "TRUNCATE", "TRIGGER", "REFERENCES"):
                     assert not privilegio(c, rol, tabla, permiso), (rol, tabla, permiso)
@@ -102,6 +104,12 @@ def test_matriz_de_privilegios(roles):
                                        ":c, 'UPDATE')"), {"c": columna}).scalar_one()
             assert permitido == (columna in columnas), columna
         assert not privilegio(c, "stockalert_publicador", "outbox_evento", "INSERT")
+        # El consumidor (F4-3) solo escribe alertas y eventos procesados.
+        escribibles = {t for t in tablas for p in ("INSERT", "UPDATE") if privilegio(c, "stockalert_consumidor", t, p)}
+        assert escribibles == {"alerta", "evento_procesado"}
+        assert {t for t in tablas if privilegio(c, "stockalert_consumidor", t, "SELECT")} == {
+            "presentacion", "lote", "existencia", "stock_minimo", "alerta", "evento_procesado"}
+        assert not privilegio(c, "stockalert_consumidor", "evento_procesado", "UPDATE")
 
 
 @pytest.mark.parametrize("rol", ROLES)
@@ -206,3 +214,33 @@ def test_el_publicador_funciona_con_su_rol(roles, factory, datos: Datos):
             c.execute(text("DELETE FROM outbox_evento"))
     finally:
         motor.dispose()
+
+
+def test_el_consumidor_funciona_con_su_rol(roles, factory, settings, reloj, datos: Datos):
+    import uuid as _uuid
+
+    from app.db.session import crear_session_factory
+    from app.models import StockMinimo
+    from app.services.consumidor_eventos import DUPLICADO, PROCESADO, procesar_evento
+
+    crear_existencia(factory, sede_id=datos.norte, presentacion_id=datos.acetaminofen, fabricante_id=datos.fab_alfa,
+                     numero="CONS-1", vence=dias(reloj, 90), fisica=2)
+    with factory() as s, s.begin():
+        s.add(StockMinimo(sede_id=datos.norte, presentacion_id=datos.acetaminofen, cantidad_minima=5))
+    m = {"id": str(_uuid.uuid4()), "tipo_evento": "INVENTARIO_ACTUALIZADO", "agregado_id": str(datos.norte),
+         "payload": {"presentaciones": [datos.acetaminofen]}}
+    motor = create_engine(roles.url)
+    fijar_rol(motor, "stockalert_consumidor")
+    try:
+        consumidor = crear_session_factory(motor)
+        assert procesar_evento(consumidor, settings.chain_timezone, m).resultado == PROCESADO
+        assert procesar_evento(consumidor, settings.chain_timezone, m).resultado == DUPLICADO
+        for sentencia in ("UPDATE stock_minimo SET cantidad_minima = 0", "UPDATE existencia SET bloqueada = true",
+                          "DELETE FROM evento_procesado"):
+            with pytest.raises(DBAPIError) as error, consumidor() as s, s.begin():
+                s.execute(text(sentencia))
+            assert "permission denied" in str(error.value.orig).lower()
+    finally:
+        motor.dispose()
+    with factory() as s:
+        assert s.execute(text("SELECT count(*) FROM alerta WHERE estado = 'ABIERTA'")).scalar_one() == 1

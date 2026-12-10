@@ -428,6 +428,9 @@ def desbloquear_lote_en_sede(session: Session, actor: Actor, sede_id: int, lote_
                                   usuario_id=actor.usuario_id))
     auditar(session, actor=actor, operacion="DESBLOQUEAR_LOTE", entidad="existencia", entidad_id=existencia.id,
             sede_id=sede_id, detalle={"lote_id": lote_id, "motivo": motivo})
+    # PN-03: todo cambio de inventario deja un evento (el desbloqueo aumenta lo disponible).
+    registrar_evento(session, tipo_evento="LOTE_DESBLOQUEADO", agregado="existencia", agregado_id=existencia.id,
+                     payload={"sede_id": sede_id, "lote_id": lote_id})
     session.flush()
     return {"existencia_id": existencia.id, "bloqueada": False, "cambio_aplicado": True,
             "reservas_canceladas": [], "reservas_expiradas": []}

@@ -1,15 +1,13 @@
 """Autenticación por ID token (fase 3, C3): contrato del verificador y
 extracción estricta del encabezado Authorization: Bearer.
 
-Este módulo no verifica firmas. La verificación criptográfica real de los ID
-tokens de Identity Platform es el cambio C4; aquí solo se define el contrato que
-ese verificador cumplirá y las reglas que lo rodean:
+Este módulo no verifica firmas: define el contrato y las reglas que lo rodean.
+La verificación criptográfica real está en `app/core/identity_platform.py` (C4).
 
-- El verificador se inyecta de forma EXPLÍCITA en `create_app(..., verificador=...)`;
-  nunca se elige por una variable de entorno.
-- Un verificador con `es_simulado = True` solo se admite con ENVIRONMENT=test y
-  fuera de Cloud Run (lo comprueba `app.main`). El único simulador existe en
-  `tests/` y no forma parte de la imagen de la API.
+- `create_app` construye el verificador real; solo admite inyectar esa clase
+  exacta o, con ENVIRONMENT=test fuera de Cloud Run, un simulador declarado
+  (`es_simulado = True`). Nunca se elige por una variable de entorno.
+- El único simulador existe en `tests/` y no forma parte de la imagen de la API.
 - Ningún mensaje de error ni registro incluye el token.
 """
 

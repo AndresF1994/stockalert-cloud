@@ -460,10 +460,26 @@ Detalle técnico y guía para C4: `docs/fase3-autenticacion.md`.
 | Inyección | Solo explícita: `create_app(settings, verificador=...)`. Ninguna variable de entorno elige el verificador |
 | Simuladores | Solo en `tests/` (fuera de la imagen Docker), con `es_simulado = True`; `create_app` los rechaza salvo con `ENVIRONMENT=test` fuera de Cloud Run |
 | Arranque | Sin verificador, `identity_platform` no arranca. Hasta C4 no existe verificador real, por lo que ninguna instancia cloud puede iniciarse en este modo |
-| Limitación (C4) | `es_simulado = False` es una declaración, no una prueba criptográfica; C4 debe exigir el verificador real concreto en la nube (`docs/fase3-autenticacion.md` §2.1) |
+| Limitación (C4) | `es_simulado = False` es una declaración, no una prueba criptográfica. Resuelta en C4 (§8.12): solo se acepta la clase real concreta |
 
 Autorización por rol y sede (PN-02, C1) y reglas de reservas (D1–D5) sin
 cambios: el actor resuelto es el mismo en ambos modos.
+
+### 8.12 Verificador real de Identity Platform, fase 3 (C4)
+
+Implementación en `app/core/identity_platform.py` y `app/main.py`; detalle en
+`docs/fase3-autenticacion.md`. **La aplicación aún no está lista para
+producción**: faltan MFA (C5) y sesiones (C6).
+
+| Regla | Comportamiento |
+|---|---|
+| Verificación | `firebase_admin.auth.verify_id_token()` (`firebase-admin` 7.8.0): firma RS256 con los certificados de Google, `kid`, `alg`, `aud`, `iss`, `sub`, `iat`, `exp`. Además `auth_time` presente y no futuro, y sin tenant. Tolerancia de reloj: 5 s |
+| Credenciales | Application Default Credentials y `GCP_PROJECT_ID` explícito; sin archivos de clave. Sin ADC o sin proyecto, la API no arranca |
+| Selección | En `identity_platform`, `create_app` construye el verificador real. Solo acepta inyectar esa clase exacta; los simuladores, solo con `ENVIRONMENT=test` fuera de Cloud Run; cualquier otro objeto se rechaza |
+| Emulador | `FIREBASE_AUTH_EMULATOR_HOST` se rechaza con el verificador real en cualquier entorno, al arrancar y en cada petición (con él, el SDK acepta tokens sin firma) |
+| Errores | Token inválido, vencido o de otro proyecto: 401. Certificados no disponibles u otro fallo del verificador: 503. Sin tokens ni mensajes del SDK en respuestas o registros |
+| Revocación | `check_revoked=False` (provisional, sin llamada remota por petición). Se comprueba `usuario.activo` en PostgreSQL en cada petición; la revocación efectiva llega con C6 |
+| Dependencias | `firebase-admin==7.8.0`; `httpx` de pruebas fijado en 0.28.1 por exigencia del SDK (aprobado 2026-12-10) |
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

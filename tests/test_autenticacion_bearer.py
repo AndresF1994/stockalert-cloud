@@ -258,15 +258,29 @@ def test_sin_verificador_tras_crear_la_app_falla_cerrado(cliente_ip):
     assert_401(cliente_ip.get("/sedes", headers=bearer(T_ADMIN)))
 
 
-def test_identity_platform_sin_verificador_no_arranca(settings):
+@pytest.fixture
+def sin_adc(monkeypatch):
+    """Simula la ausencia de Application Default Credentials (sin red ni GCP)."""
+    import google.auth
+    import google.auth.exceptions
+
+    def _sin_adc(*_a, **_k):
+        raise google.auth.exceptions.DefaultCredentialsError("sin ADC (prueba)")
+
+    monkeypatch.setattr(google.auth, "default", _sin_adc)
+
+
+def test_identity_platform_sin_verificador_operativo_no_arranca(settings, sin_adc):
+    """C4: sin inyección se intenta construir el verificador real; sin ADC, fallo cerrado."""
     for entorno in ("local", "test", "cloud"):
         with pytest.raises(AutenticacionNoDisponible, match="verificador real"):
             create_app(settings_ip(settings, environment=entorno))
 
 
-def test_arranque_desde_el_entorno_no_tiene_verificador(monkeypatch, settings):
-    """Ruta real de uvicorn --factory: create_app() sin argumentos nunca obtiene
-    un verificador (ninguna variable de entorno lo habilita)."""
+def test_arranque_desde_el_entorno_no_obtiene_un_simulador(monkeypatch, settings, sin_adc):
+    """Ruta real de uvicorn --factory: create_app() sin argumentos solo puede
+    construir el verificador real; ninguna variable de entorno habilita un
+    simulador. Sin ADC, la API no arranca."""
     for nombre, valor in {"DATABASE_URL": settings.database_url, "CHAIN_TIMEZONE": settings.chain_timezone,
                           "AUTH_MODE": "identity_platform", "GCP_PROJECT_ID": PROYECTO, "ENVIRONMENT": "test",
                           "VERIFICADOR": "simulado", "AUTH_VERIFIER": "fake"}.items():

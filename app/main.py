@@ -15,39 +15,66 @@ class AutenticacionNoDisponible(RuntimeError):
     """El modo de autenticación configurado no puede operar con seguridad."""
 
 
-def exigir_autenticacion_operativa(settings: Settings, verificador: VerificadorIdToken | None) -> None:
-    """Decide, ANTES de crear la aplicación, si la autenticación puede operar.
+def exigir_autenticacion_operativa(
+    settings: Settings, verificador: VerificadorIdToken | None
+) -> VerificadorIdToken | None:
+    """Decide, ANTES de crear la aplicación, qué verificador se usa. Devuelve
+    None en modo dev.
 
     - AUTH_MODE=dev: no admite verificador (la identidad llega por X-Usuario-Uid
       y Settings ya prohíbe este modo en la nube).
-    - AUTH_MODE=identity_platform: exige un verificador inyectado de forma
-      explícita. Hasta C4 no existe verificador real, así que sin inyección la
-      API no arranca. Un verificador simulado solo se admite con
-      ENVIRONMENT=test y fuera de Cloud Run."""
+    - AUTH_MODE=identity_platform:
+      * sin inyección, se construye el verificador real
+        (`VerificadorIdentityPlatform`: ADC + GCP_PROJECT_ID); si no puede
+        construirse, la API no arranca (fallo cerrado);
+      * se admite inyectar una instancia de esa clase exacta (no subclases);
+      * cualquier otro objeto solo se admite si es un simulador declarado
+        (`es_simulado = True`), con ENVIRONMENT=test y fuera de Cloud Run.
+        `es_simulado = False` NO basta: un objeto arbitrario nunca se acepta."""
     if settings.auth_mode == AUTH_MODE_DEV:
         if verificador is not None:
             raise AutenticacionNoDisponible("AUTH_MODE=dev no usa verificador de ID tokens.")
-        return
+        return None
     if settings.auth_mode != AUTH_MODE_IDENTITY_PLATFORM:  # defensa ante modos futuros
         raise AutenticacionNoDisponible(f"AUTH_MODE={settings.auth_mode} no está soportado.")
+
+    # Importación diferida: el modo dev no carga firebase_admin.
+    from app.core.identity_platform import (
+        ConfiguracionVerificadorInvalida,
+        VerificadorIdentityPlatform,
+        construir_verificador,
+    )
+
     if verificador is None:
-        raise AutenticacionNoDisponible(
-            "AUTH_MODE=identity_platform requiere un verificador real de ID tokens (fase 3, C4: "
-            "Identity Platform). La API no puede iniciarse en este modo."
-        )
+        try:
+            return construir_verificador(settings.gcp_project_id, settings.firebase_auth_emulator_host)
+        except ConfiguracionVerificadorInvalida as error:
+            raise AutenticacionNoDisponible(
+                f"AUTH_MODE=identity_platform requiere un verificador real de ID tokens operativo: {error} "
+                "La API no puede iniciarse en este modo."
+            ) from None
+    if type(verificador) is VerificadorIdentityPlatform:
+        if settings.firebase_auth_emulator_host:
+            raise AutenticacionNoDisponible("El verificador real no opera con el emulador de Authentication.")
+        if verificador.proyecto != settings.gcp_project_id:
+            raise AutenticacionNoDisponible("El verificador real no corresponde a GCP_PROJECT_ID.")
+        return verificador
     if not isinstance(verificador, VerificadorIdToken) or not isinstance(verificador.es_simulado, bool):
         raise AutenticacionNoDisponible("El verificador no cumple el contrato VerificadorIdToken.")
-    if verificador.es_simulado and (settings.environment != "test" or es_entorno_cloud(settings)):
-        raise AutenticacionNoDisponible(
-            "Un verificador simulado solo se admite con ENVIRONMENT=test fuera de Cloud Run."
-        )
+    if verificador.es_simulado and settings.environment == "test" and not es_entorno_cloud(settings):
+        return verificador
+    raise AutenticacionNoDisponible(
+        "Solo se admite el verificador real (VerificadorIdentityPlatform) o, con ENVIRONMENT=test fuera "
+        "de Cloud Run, un verificador simulado de pruebas."
+    )
 
 
 def create_app(settings: Settings | None = None, *, verificador: VerificadorIdToken | None = None) -> FastAPI:
     """`verificador` es la ÚNICA vía de inyección del verificador de ID tokens:
-    explícita, en código. Ninguna variable de entorno lo selecciona."""
+    explícita, en código. Ninguna variable de entorno lo selecciona. Sin
+    inyección, el modo identity_platform construye el verificador real."""
     settings = settings or get_settings()
-    exigir_autenticacion_operativa(settings, verificador)
+    verificador = exigir_autenticacion_operativa(settings, verificador)
     app = FastAPI(
         title="StockAlert Cloud",
         version="0.1.0",

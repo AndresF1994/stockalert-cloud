@@ -293,9 +293,13 @@ Detalle en `docs/01-alcance.md` §8.8.
 - **Adaptador Bearer [fase 3 C3]** (`docs/01-alcance.md` §8.11 y
   `docs/fase3-autenticacion.md`): en `identity_platform`, `Authorization:
   Bearer` → verificador inyectado explícitamente en `create_app` → usuario
-  activo con rol y sede en PostgreSQL. Sin verificador real (C4) la API no
-  arranca; los verificadores simulados viven en `tests/` y solo se aceptan con
-  `ENVIRONMENT=test` fuera de Cloud Run.
+  activo con rol y sede en PostgreSQL. Los verificadores simulados viven en
+  `tests/` y solo se aceptan con `ENVIRONMENT=test` fuera de Cloud Run.
+- **Verificador real [fase 3 C4]** (`docs/01-alcance.md` §8.12):
+  `firebase_admin.auth.verify_id_token()` con ADC y `GCP_PROJECT_ID`; nunca un
+  verificador JWT propio ni tokens decodificados sin firma. Sin emulador con el
+  verificador real. `check_revoked=False` provisional hasta C6. Aún **no** apto
+  para producción (faltan MFA y sesiones).
 - **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
   §8.9):
   - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las

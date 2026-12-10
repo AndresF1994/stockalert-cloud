@@ -71,8 +71,8 @@ class Settings(BaseSettings):
     # - "dev": cabecera X-Usuario-Uid resuelta contra la tabla usuario. Solo con
     #   ENVIRONMENT=local o test y nunca dentro de Cloud Run.
     # - "identity_platform": Authorization: Bearer con ID token de Identity
-    #   Platform. La API solo arranca con un verificador inyectado en
-    #   create_app (C3); el verificador real es el cambio C4.
+    #   Platform, verificado por firebase-admin (app/core/identity_platform.py,
+    #   C4). Requiere GCP_PROJECT_ID y Application Default Credentials.
     auth_mode: Literal["dev", "identity_platform"] = AUTH_MODE_DEV
 
     # ID del proyecto de GCP cuyo Identity Platform emite los tokens (audiencia

@@ -161,8 +161,16 @@ def test_errores_de_configuracion_no_exponen_valores():
 # ---------------------------------------------- arranque de la aplicación
 
 
-def test_api_no_arranca_en_identity_platform_sin_verificador_real():
-    # C3: sin un verificador real (C4) inyectado, la API no arranca en este modo.
+def test_api_no_arranca_en_identity_platform_sin_verificador_real(monkeypatch):
+    # C4: sin credenciales (ADC) el verificador real no se construye y la API
+    # no arranca. Se simula la ausencia de ADC: no se consulta ningún servicio.
+    import google.auth
+    import google.auth.exceptions
+
+    def _sin_adc(*_a, **_k):
+        raise google.auth.exceptions.DefaultCredentialsError("sin ADC (prueba)")
+
+    monkeypatch.setattr(google.auth, "default", _sin_adc)
     s = crear(environment="cloud", auth_mode="identity_platform", gcp_project_id=PROYECTO_VALIDO)
     with pytest.raises(AutenticacionNoDisponible, match="verificador real"):
         create_app(s)

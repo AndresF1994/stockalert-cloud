@@ -526,6 +526,17 @@ Reutiliza `operacion_auditoria` (inmutable). Detalle en
 | Fallos | Éxitos en la misma transacción (sin auditoría no hay operación); rechazos en transacción propia sin alterar la respuesta |
 | Fuera de alcance | Lecturas denegadas y retención (PN-11, PENDIENTE); consulta de la auditoría por API |
 
+### 8.16 Superficie pública y OpenAPI, fase 3 (C8)
+
+Detalle en `docs/fase3-autenticacion.md` §9.
+
+| Regla | Comportamiento |
+|---|---|
+| Rutas públicas | `GET /salud`, `GET /docs`, `GET /openapi.json` y `POST /sesiones` (exige Bearer); `/redoc` y `/docs/oauth2-redirect` desactivadas |
+| Rutas protegidas | Todas las demás dependen de `obtener_actor`; comprobado automáticamente sobre todo el documento OpenAPI |
+| OpenAPI | Esquemas Bearer, cookie de sesión y CSRF; 401 y 403 en toda ruta protegida; 503 en `POST /sesiones`; sin información sensible |
+| Pendiente | Decidir si `/docs` y `/openapi.json` siguen públicos en producción |
+
 ## 9. Supuestos (pendientes de validación, PN-12)
 
 - Las tres sedes comparten catálogo y una única base de datos central

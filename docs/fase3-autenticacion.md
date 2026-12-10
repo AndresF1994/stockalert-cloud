@@ -1,7 +1,7 @@
 # Fase 3 — Autenticación con Identity Platform
 
 Documento técnico de la fase 3. Las decisiones aprobadas están en
-`docs/01-alcance.md` (§8.9 a §8.15) y en `CLAUDE.md` §5. Lo marcado como
+`docs/01-alcance.md` (§8.9 a §8.16) y en `CLAUDE.md` §5. Lo marcado como
 **[POR VERIFICAR]** no se ha comprobado contra la documentación oficial ni con
 pruebas y no debe darse por cierto. Lo marcado **[VERIFICADO EN EL CÓDIGO]** se
 comprobó leyendo el código de `firebase-admin` 7.8.0 instalado y con pruebas
@@ -289,7 +289,7 @@ concurrente. La revocación en Identity Platform, en
 - Limpieza periódica de sesiones antiguas (retención) no implementada.
 - Sin límite de sesiones simultáneas por usuario.
 - Cada petición autenticada escribe en `sesion` (registro de actividad).
-- Documentación de cookies, Bearer y errores en OpenAPI: C8.
+- Documentación de cookies, Bearer y errores en OpenAPI: hecha en C8 (§9).
 
 ## 8. Auditoría de seguridad (C7)
 
@@ -328,3 +328,34 @@ Riesgos pendientes: el trigger no impide `TRUNCATE` ni a un rol con privilegios
 de propietario; la integridad completa exige que la API use un rol de base de
 datos sin `TRUNCATE`, `UPDATE`, `DELETE` ni DDL sobre la tabla (configuración de
 Cloud SQL e IAM, pendiente). Retención de la auditoría: PN-11.
+
+## 9. Superficie pública y OpenAPI (C8)
+
+### 9.1 Inventario de rutas
+
+| Ruta | Acceso |
+|---|---|
+| `GET /salud` | Pública |
+| `GET /docs`, `GET /openapi.json` | Públicas (documentación) |
+| `POST /sesiones` | Pública, exige Bearer (ID token con TOTP); solo `identity_platform` |
+| Todas las demás (sedes, inventario, catálogo, lotes, disponibilidad, reservas, sesiones) | Protegidas por `obtener_actor`: cookie de sesión + CSRF en escrituras (`identity_platform`) o `X-Usuario-Uid` (`dev`) |
+
+Se desactivaron `/redoc` y `/docs/oauth2-redirect` (no se usan). Las pruebas
+(`tests/test_superficie_publica.py`) recorren **todas** las operaciones del
+documento OpenAPI y comprueban que, salvo las públicas, responden 401 sin
+credenciales, con Bearer, con `X-Usuario-Uid` o con una sesión inexistente, y
+403 `CSRF_INVALIDO` en escrituras sin CSRF. Una ruta nueva sin `obtener_actor`
+hace fallar esas pruebas. También se prueba una matriz de roles con sesión.
+
+### 9.2 OpenAPI
+
+- `identity_platform`: esquemas `BearerIdToken` (solo `POST /sesiones`),
+  `CookieSesion` y `CsrfToken` (escrituras). `X-Usuario-Uid` se retira del
+  documento. `dev`: esquema `UidDesarrollo`.
+- Toda operación protegida documenta 401 y 403 con `ErrorLeer`;
+  `POST /sesiones` documenta además 503 `AUTENTICACION_NO_DISPONIBLE`.
+- El documento no contiene la URL de la base de datos, el proyecto de GCP, uids
+  de usuarios ni variables de credenciales (probado).
+
+**[PENDIENTE]** Si `/docs` y `/openapi.json` deben seguir públicos en
+producción: hoy se conservan por ser rutas ya aprobadas.

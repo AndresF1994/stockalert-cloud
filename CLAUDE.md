@@ -314,6 +314,9 @@ Detalle en `docs/01-alcance.md` §8.8.
   rechazos de inicio de sesión verificados, CSRF y escrituras denegadas se
   registran en `operacion_auditoria`. Nunca auditar tokens, cookies, CSRF,
   contraseñas ni secretos TOTP (`auditar` rechaza esas claves).
+- **Superficie pública [fase 3 C8]** (`docs/01-alcance.md` §8.16): solo
+  `GET /salud`, `/docs`, `/openapi.json` y `POST /sesiones` son públicas; toda
+  ruta nueva debe depender de `obtener_actor` (las pruebas recorren el OpenAPI).
 - **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
   §8.9):
   - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las

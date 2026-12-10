@@ -1,12 +1,15 @@
 """Aplicación FastAPI de StockAlert Cloud."""
 
+from typing import Any
+
 from fastapi import FastAPI, Request
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from app.api.deps import CABECERA_CSRF, COOKIE_SESION, METODOS_SEGUROS
 from app.api.routers import catalogo, disponibilidad, reservas, sedes, sesiones
 from app.core.config import AUTH_MODE_DEV, AUTH_MODE_IDENTITY_PLATFORM, Settings, es_entorno_cloud, get_settings
-from app.api.deps import METODOS_SEGUROS
 from app.core.seguridad import MfaRequerido, VerificadorIdToken
 from app.db.session import crear_engine, crear_session_factory
 from app.services.errores import ErrorDominio, PermisoDenegado
@@ -90,6 +93,78 @@ def _auditar_denegacion(request: Request, error: ErrorDominio) -> None:
                     detalle={"metodo": request.method, "ruta": request.url.path[:200], "codigo": error.codigo})
 
 
+# C8: rutas públicas aprobadas (sin credenciales). Cualquier otra ruta de la
+# API depende de `obtener_actor`. /docs y /openapi.json también son públicas.
+RUTAS_PUBLICAS = frozenset({("GET", "/salud"), ("POST", "/sesiones")})
+CABECERA_UID_DEV = "X-Usuario-Uid"  # solo la declara `obtener_actor`
+_ERROR = {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorLeer"}}}}
+
+
+def _documentar_seguridad(app: FastAPI, settings: Settings) -> None:
+    """C8: OpenAPI con los esquemas de seguridad reales y los errores 401/403.
+
+    Una operación está protegida si declara la cabecera X-Usuario-Uid, que solo
+    introduce la dependencia `obtener_actor` (las pruebas comprueban que este
+    conjunto coincide con las rutas que responden 401 sin credenciales). En
+    identity_platform esa cabecera se retira del documento: no autentica."""
+    identity = settings.auth_mode == AUTH_MODE_IDENTITY_PLATFORM
+
+    def generar() -> dict[str, Any]:
+        if app.openapi_schema:
+            return app.openapi_schema
+        esquema = get_openapi(title=app.title, version=app.version, description=app.description, routes=app.routes)
+        componentes = esquema.setdefault("components", {})
+        if identity:
+            componentes["securitySchemes"] = {
+                "BearerIdToken": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT",
+                                  "description": "ID token de Identity Platform con MFA TOTP y autenticación "
+                                                 "reciente. Solo en POST /sesiones."},
+                "CookieSesion": {"type": "apiKey", "in": "cookie", "name": COOKIE_SESION,
+                                 "description": "Sesión de servidor (HttpOnly, Secure, SameSite=Strict); "
+                                                "inactividad máxima de 15 minutos."},
+                "CsrfToken": {"type": "apiKey", "in": "header", "name": CABECERA_CSRF,
+                              "description": "Token CSRF de la sesión; obligatorio en POST, PUT, PATCH y DELETE."},
+            }
+        else:
+            componentes["securitySchemes"] = {
+                "UidDesarrollo": {"type": "apiKey", "in": "header", "name": CABECERA_UID_DEV,
+                                  "description": "Solo AUTH_MODE=dev (local y pruebas)."},
+            }
+        for ruta, operaciones in esquema.get("paths", {}).items():
+            for metodo, operacion in operaciones.items():
+                parametros = operacion.get("parameters", [])
+                protegida = any(p.get("in") == "header" and p.get("name") == CABECERA_UID_DEV for p in parametros)
+                respuestas = operacion.setdefault("responses", {})
+                if (metodo.upper(), ruta) in RUTAS_PUBLICAS:
+                    operacion["security"] = [{"BearerIdToken": []}] if identity and ruta == "/sesiones" else []
+                    continue
+                if not protegida:
+                    operacion["security"] = []
+                    continue
+                if identity:
+                    restantes = [p for p in parametros if p.get("name") != CABECERA_UID_DEV]
+                    if restantes:
+                        operacion["parameters"] = restantes
+                    else:
+                        operacion.pop("parameters", None)
+                    requisito = {"CookieSesion": []}
+                    if metodo.upper() not in METODOS_SEGUROS:
+                        requisito["CsrfToken"] = []
+                    operacion["security"] = [requisito]
+                    respuestas.setdefault("401", {"description": "Sesión ausente, vencida o revocada "
+                                                                 "(SESION_INVALIDA) o usuario no habilitado", **_ERROR})
+                    respuestas.setdefault("403", {"description": "Sin permiso (PERMISO_DENEGADO) o CSRF "
+                                                                 "inválido (CSRF_INVALIDO)", **_ERROR})
+                else:
+                    operacion["security"] = [{"UidDesarrollo": []}]
+                    respuestas.setdefault("401", {"description": "Usuario no autenticado", **_ERROR})
+                    respuestas.setdefault("403", {"description": "Sin permiso (PERMISO_DENEGADO)", **_ERROR})
+        app.openapi_schema = esquema
+        return esquema
+
+    app.openapi = generar  # type: ignore[method-assign]
+
+
 def create_app(settings: Settings | None = None, *, verificador: VerificadorIdToken | None = None) -> FastAPI:
     """`verificador` es la ÚNICA vía de inyección del verificador de ID tokens:
     explícita, en código. Ninguna variable de entorno lo selecciona. Sin
@@ -100,6 +175,9 @@ def create_app(settings: Settings | None = None, *, verificador: VerificadorIdTo
         title="StockAlert Cloud",
         version="0.1.0",
         description="Inventarios farmacéuticos de tres droguerías con base de datos central.",
+        # C8: solo /docs y /openapi.json; sin ReDoc ni redirección OAuth2 (no se usan).
+        redoc_url=None,
+        swagger_ui_oauth2_redirect_url=None,
     )
     engine = crear_engine(settings)
     app.state.settings = settings
@@ -127,4 +205,5 @@ def create_app(settings: Settings | None = None, *, verificador: VerificadorIdTo
     if settings.auth_mode == AUTH_MODE_IDENTITY_PLATFORM:
         # C6: las sesiones de servidor solo existen con Identity Platform.
         app.include_router(sesiones.router)
+    _documentar_seguridad(app, settings)
     return app

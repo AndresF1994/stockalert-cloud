@@ -7,6 +7,8 @@ Sin red ni recursos de GCP:
   (`firebase_admin._token_gen.CertificateFetchRequest.__call__`), que devuelve
   los certificados locales o simula fallos del proveedor.
 - Application Default Credentials se simulan con credenciales anónimas.
+- C6: con `check_revoked=True` el SDK consulta la cuenta (`auth.Client.get_user`,
+  API pública del SDK); se sustituye por `CuentasFirebase`, sin red.
 """
 
 import base64
@@ -29,6 +31,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from fastapi.testclient import TestClient
 from firebase_admin import _token_gen, auth
+from firebase_admin import exceptions as firebase_exceptions
 from sqlalchemy import update
 
 from app.core.config import VARIABLE_EMULADOR_AUTH, VARIABLES_CLOUD_RUN, Settings
@@ -42,6 +45,7 @@ from app.core.seguridad import IdentidadVerificada, TokenRechazado
 from app.main import AutenticacionNoDisponible, create_app
 from app.models import Usuario
 from tests.conftest import Datos
+from tests.sesiones_ayuda import URL_BASE, abrir_sesion
 from tests.verificador_simulado import VerificadorSimulado
 
 PROYECTO = "stockalert-test-123"
@@ -113,6 +117,38 @@ def _entorno(monkeypatch):
     # ADC simuladas: nunca se consultan credenciales reales ni el servidor de metadatos.
     monkeypatch.setattr(google.auth, "default",
                         lambda *a, **k: (google.auth.credentials.AnonymousCredentials(), PROYECTO))
+
+
+class _Cuenta:
+    def __init__(self, disabled: bool, tokens_valid_after_timestamp: int) -> None:
+        self.disabled = disabled
+        self.tokens_valid_after_timestamp = tokens_valid_after_timestamp
+
+
+class CuentasFirebase:
+    """Sustituye la consulta de la cuenta que hace check_revoked=True."""
+
+    def __init__(self) -> None:
+        self.deshabilitadas: set[str] = set()
+        self.inexistentes: set[str] = set()
+        self.revocadas_desde: dict[str, int] = {}  # uid -> epoch en ms (revokeRefreshTokens)
+        self.caida = False
+        self.consultas: list[str] = []
+
+    def get_user(self, uid: str) -> _Cuenta:
+        self.consultas.append(uid)
+        if self.caida:
+            raise firebase_exceptions.UnavailableError("Identity Platform no disponible (prueba)")
+        if uid in self.inexistentes:
+            raise auth.UserNotFoundError("cuenta inexistente (prueba)")
+        return _Cuenta(uid in self.deshabilitadas, self.revocadas_desde.get(uid, 0))
+
+
+@pytest.fixture(autouse=True)
+def cuentas(monkeypatch) -> CuentasFirebase:
+    registro = CuentasFirebase()
+    monkeypatch.setattr(auth.Client, "get_user", lambda _self, uid: registro.get_user(uid))
+    return registro
 
 
 @pytest.fixture
@@ -340,13 +376,33 @@ def test_no_toca_la_app_por_defecto_de_firebase(verificador):
     assert firebase_admin._DEFAULT_APP_NAME not in firebase_admin._apps
 
 
-def test_revocacion_remota_desactivada_sin_llamadas_extra(verificador, claves, certificados, monkeypatch):
-    """check_revoked=False (provisional hasta C6): no se consulta el usuario remoto."""
-    llamado = []
-    monkeypatch.setattr(auth.Client, "get_user", lambda *a, **k: llamado.append(1))
+def test_revocacion_comprobada_en_identity_platform(verificador, claves, cuentas):
+    """C6: check_revoked=True. Se consulta la cuenta del uid del token."""
     verificador.verificar(emitir(claves))
-    assert llamado == []
-    assert set(certificados.urls) == {_token_gen.ID_TOKEN_CERT_URI}
+    assert cuentas.consultas == ["uid-prueba"]
+
+
+def test_token_revocado_rechazado(verificador, claves, cuentas):
+    ahora = int(time.time())
+    cuentas.revocadas_desde["uid-prueba"] = (ahora - 5) * 1000  # revocado después del iat
+    with pytest.raises(TokenRechazado):
+        verificador.verificar(emitir(claves, iat=ahora - 10))
+    # Un token emitido después de la revocación (nuevo inicio de sesión) sí vale.
+    verificador.verificar(emitir(claves, iat=ahora - 1, auth_time=ahora - 1))
+
+
+@pytest.mark.parametrize("estado", ["deshabilitada", "inexistente"])
+def test_cuenta_deshabilitada_o_inexistente_rechazada(verificador, claves, cuentas, estado):
+    (cuentas.deshabilitadas if estado == "deshabilitada" else cuentas.inexistentes).add("uid-prueba")
+    with pytest.raises(TokenRechazado):
+        verificador.verificar(emitir(claves))
+
+
+def test_identity_platform_no_disponible_no_es_un_rechazo(verificador, claves, cuentas):
+    cuentas.caida = True
+    with pytest.raises(Exception) as error:
+        verificador.verificar(emitir(claves))
+    assert not isinstance(error.value, TokenRechazado)
 
 
 # ================================================================= integración con la API
@@ -364,7 +420,7 @@ def cliente_real(settings, engine, certificados, datos: Datos):
     """create_app construye internamente el verificador real (sin inyección)."""
     app = create_app(settings_ip(settings))
     assert type(app.state.verificador_token) is VerificadorIdentityPlatform
-    with TestClient(app) as cliente:
+    with TestClient(app, base_url=URL_BASE) as cliente:
         yield cliente
     app.state.verificador_token.cerrar()
     app.state.engine.dispose()
@@ -375,12 +431,13 @@ def bearer(token: str) -> dict[str, str]:
 
 
 def test_api_con_verificador_real_resuelve_rol_y_sede(cliente_real, claves, datos: Datos):
-    admin, op = emitir(claves, sub=datos.admin.uid), emitir(claves, sub=datos.op_centro.uid)
-    assert cliente_real.get("/sedes", headers=bearer(admin)).status_code == 200
-    assert cliente_real.get(f"/sedes/{datos.centro}/inventario", headers=bearer(op)).status_code == 200
-    r = cliente_real.get(f"/sedes/{datos.norte}/inventario", headers=bearer(op))
+    admin = abrir_sesion(cliente_real, emitir(claves, sub=datos.admin.uid))
+    op = abrir_sesion(cliente_real, emitir(claves, sub=datos.op_centro.uid))
+    assert cliente_real.get("/sedes", headers=admin).status_code == 200
+    assert cliente_real.get(f"/sedes/{datos.centro}/inventario", headers=op).status_code == 200
+    r = cliente_real.get(f"/sedes/{datos.norte}/inventario", headers=op)
     assert r.status_code == 403 and r.json()["codigo"] == "PERMISO_DENEGADO", r.text
-    assert cliente_real.get(f"/sedes/{datos.norte}/inventario", headers=bearer(admin)).status_code == 200
+    assert cliente_real.get(f"/sedes/{datos.norte}/inventario", headers=admin).status_code == 200
 
 
 def test_api_token_invalido_o_de_otro_proyecto_401(cliente_real, claves, datos: Datos):
@@ -388,39 +445,53 @@ def test_api_token_invalido_o_de_otro_proyecto_401(cliente_real, claves, datos: 
     for token in (emitir(claves, sub=datos.admin.uid, clave="ajena"),
                   emitir(claves, sub=datos.admin.uid, aud=OTRO_PROYECTO),
                   emitir(claves, sub=datos.admin.uid, iat=ahora - 7200, auth_time=ahora - 7200, exp=ahora - 60)):
-        r = cliente_real.get("/sedes", headers=bearer(token))
+        r = cliente_real.post("/sesiones", headers=bearer(token))
         assert r.status_code == 401 and r.headers["www-authenticate"] == 'Bearer error="invalid_token"'
 
 
 def test_api_usuario_desconocido_o_inactivo_401(cliente_real, claves, datos: Datos, factory):
-    r = cliente_real.get("/sedes", headers=bearer(emitir(claves, sub="uid-sin-usuario")))
+    r = cliente_real.post("/sesiones", headers=bearer(emitir(claves, sub="uid-sin-usuario")))
     assert r.status_code == 401
     token = emitir(claves, sub=datos.op_norte.uid)
-    assert cliente_real.get("/sedes", headers=bearer(token)).status_code == 200
+    sesion = abrir_sesion(cliente_real, token)
+    assert cliente_real.get("/sedes", headers=sesion).status_code == 200
     with factory() as session, session.begin():
         session.execute(update(Usuario).where(Usuario.uid_externo == datos.op_norte.uid).values(activo=False))
-    assert cliente_real.get("/sedes", headers=bearer(token)).status_code == 401
+    assert cliente_real.get("/sedes", headers=sesion).status_code == 401
+    assert cliente_real.post("/sesiones", headers=bearer(token)).status_code == 401
+
+
+def test_api_token_revocado_o_cuenta_deshabilitada_no_crea_sesion(cliente_real, claves, datos: Datos, cuentas):
+    ahora = int(time.time())
+    cuentas.revocadas_desde[datos.admin.uid] = (ahora - 5) * 1000
+    r = cliente_real.post("/sesiones", headers=bearer(emitir(claves, sub=datos.admin.uid, iat=ahora - 10)))
+    assert r.status_code == 401 and r.headers["www-authenticate"] == 'Bearer error="invalid_token"'
+    cuentas.deshabilitadas.add(datos.op_centro.uid)
+    assert cliente_real.post("/sesiones", headers=bearer(emitir(claves, sub=datos.op_centro.uid))).status_code == 401
+    cuentas.caida = True
+    r = cliente_real.post("/sesiones", headers=bearer(emitir(claves, sub=datos.op_norte.uid)))
+    assert r.status_code == 503 and r.json()["codigo"] == "AUTENTICACION_NO_DISPONIBLE"
 
 
 def test_api_x_usuario_uid_no_sirve_con_el_verificador_real(cliente_real, claves, datos: Datos):
     assert cliente_real.get("/sedes", headers={"X-Usuario-Uid": datos.admin.uid}).status_code == 401
-    op = emitir(claves, sub=datos.op_centro.uid)
+    op = abrir_sesion(cliente_real, emitir(claves, sub=datos.op_centro.uid))
     r = cliente_real.get(f"/sedes/{datos.norte}/inventario",
-                         headers={**bearer(op), "X-Usuario-Uid": datos.admin.uid})
+                         headers={**op, "X-Usuario-Uid": datos.admin.uid})
     # Manda el token del operador, no la cabecera.
     assert r.status_code == 403 and r.json()["codigo"] == "PERMISO_DENEGADO", r.text
 
 
 def test_api_fallo_de_certificados_503(cliente_real, claves, certificados, datos: Datos):
     certificados.modo = "caida"
-    r = cliente_real.get("/sedes", headers=bearer(emitir(claves, sub=datos.admin.uid)))
+    r = cliente_real.post("/sesiones", headers=bearer(emitir(claves, sub=datos.admin.uid)))
     assert r.status_code == 503 and r.json()["codigo"] == "AUTENTICACION_NO_DISPONIBLE"
 
 
 def test_api_emulador_tras_el_arranque_503(cliente_real, claves, datos: Datos, monkeypatch):
     monkeypatch.setenv(VARIABLE_EMULADOR_AUTH, "127.0.0.1:9099")
     sin_firma = token_sin_firma_rs256({"alg": "none", "typ": "JWT"}, claims_validos(sub=datos.admin.uid))
-    assert cliente_real.get("/sedes", headers=bearer(sin_firma)).status_code == 503
+    assert cliente_real.post("/sesiones", headers=bearer(sin_firma)).status_code == 503
 
 
 def test_api_ningun_token_en_respuestas_ni_registros(cliente_real, claves, certificados, datos: Datos, caplog):
@@ -428,10 +499,10 @@ def test_api_ningun_token_en_respuestas_ni_registros(cliente_real, claves, certi
     tokens = [emitir(claves, sub=datos.admin.uid, clave="ajena"), emitir(claves, sub="uid-sin-usuario"),
               emitir(claves, sub=datos.admin.uid, aud=OTRO_PROYECTO)]
     for token in tokens:
-        r = cliente_real.get("/sedes", headers=bearer(token))
+        r = cliente_real.post("/sesiones", headers=bearer(token))
         assert token not in r.text and all(token not in v for v in r.headers.values())
     certificados.modo = "http_500"
-    r = cliente_real.get("/sedes", headers=bearer(tokens[0]))
+    r = cliente_real.post("/sesiones", headers=bearer(tokens[0]))
     assert r.status_code == 503 and tokens[0] not in r.text
     for token in tokens:
         assert token not in caplog.text

@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from app.api.routers import catalogo, disponibilidad, reservas, sedes
+from app.api.routers import catalogo, disponibilidad, reservas, sedes, sesiones
 from app.core.config import AUTH_MODE_DEV, AUTH_MODE_IDENTITY_PLATFORM, Settings, es_entorno_cloud, get_settings
 from app.core.seguridad import VerificadorIdToken
 from app.db.session import crear_engine, crear_session_factory
@@ -88,7 +88,7 @@ def create_app(settings: Settings | None = None, *, verificador: VerificadorIdTo
 
     @app.exception_handler(ErrorDominio)
     def _error_dominio(_request: Request, error: ErrorDominio) -> JSONResponse:
-        # Los 401 del modo Bearer añaden WWW-Authenticate (RFC 6750).
+        # Los 401 de POST /sesiones (Bearer) añaden WWW-Authenticate (RFC 6750).
         cabeceras = getattr(error, "cabeceras", None)
         return JSONResponse(status_code=error.status_code, content=error.a_dict(), headers=cabeceras)
 
@@ -102,4 +102,7 @@ def create_app(settings: Settings | None = None, *, verificador: VerificadorIdTo
     app.include_router(catalogo.router)
     app.include_router(disponibilidad.router)
     app.include_router(reservas.router)
+    if settings.auth_mode == AUTH_MODE_IDENTITY_PLATFORM:
+        # C6: las sesiones de servidor solo existen con Identity Platform.
+        app.include_router(sesiones.router)
     return app

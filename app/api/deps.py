@@ -9,15 +9,9 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import AUTH_MODE_DEV, AUTH_MODE_IDENTITY_PLATFORM, Settings
-from app.core.seguridad import (
-    CredencialesBearerInvalidas,
-    VerificadorIdToken,
-    exigir_mfa_totp,
-    extraer_token_bearer,
-    verificar_token,
-)
+from app.core.seguridad import VerificadorIdToken
+from app.services import sesiones
 from app.services.autorizacion import Actor, resolver_actor
-from app.services.errores import NoAutenticado
 from app.services.idempotencia import ejecutar_idempotente
 from app.services.reloj import Reloj, reloj_bd
 from app.services.transaccion import ejecutar_transaccion
@@ -57,40 +51,48 @@ def _actor_dev(factory: sessionmaker[Session], uid: str | None) -> Actor:
         return resolver_actor(session, uid)
 
 
-def _actor_identity_platform(
-    factory: sessionmaker[Session], verificador: VerificadorIdToken | None, request: Request
-) -> Actor:
-    """AUTH_MODE=identity_platform: Authorization: Bearer → verificador → MFA
-    TOTP obligatorio (C5) → usuario activo con rol y sede en PostgreSQL.
-    X-Usuario-Uid no interviene."""
-    token = extraer_token_bearer(request.headers.getlist("authorization"))
-    identidad = verificar_token(verificador, token)  # 401 si el token no es válido
-    exigir_mfa_totp(identidad)  # 403 MFA_REQUERIDO, antes de tocar PostgreSQL
-    with factory() as session:
-        try:
-            return resolver_actor(session, identidad.uid)
-        except NoAutenticado:
-            # Usuario desconocido, inactivo o sin rol: mismo 401 genérico, sin uid.
-            raise CredencialesBearerInvalidas() from None
+# Fase 3, C6: cookies de sesión. El prefijo __Host- obliga a Secure, Path=/ y
+# sin Domain (el navegador no la acepta de subdominios ni por HTTP).
+COOKIE_SESION = "__Host-stockalert-sesion"
+COOKIE_CSRF = "__Host-stockalert-csrf"
+CABECERA_CSRF = "X-CSRF-Token"
+METODOS_SEGUROS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def _actor_sesion(factory: sessionmaker[Session], request: Request) -> Actor:
+    """AUTH_MODE=identity_platform (C6): cookie de sesión de servidor → sesión
+    vigente (inactividad ≤ 15 min, no revocada) → CSRF en métodos no seguros →
+    usuario activo con rol y sede en PostgreSQL. La sesión solo se crea con un ID
+    token verificado, reciente y con MFA TOTP (POST /sesiones). Ni el Bearer ni
+    X-Usuario-Uid autentican aquí."""
+    exigir_csrf = request.method not in METODOS_SEGUROS
+    with factory() as session, session.begin():
+        actor, sesion_id = sesiones.validar_sesion(
+            session,
+            request.cookies.get(COOKIE_SESION),
+            exigir_csrf=exigir_csrf,
+            csrf=request.headers.get(CABECERA_CSRF) if exigir_csrf else None,
+        )
+    request.state.sesion_id = sesion_id
+    return actor
 
 
 def obtener_actor(
     request: Request,
     factory: Annotated[sessionmaker[Session], Depends(obtener_session_factory)],
     settings: Annotated[Settings, Depends(obtener_settings)],
-    verificador: Annotated[VerificadorIdToken | None, Depends(obtener_verificador)],
     x_usuario_uid: Annotated[
         str | None,
         Header(alias="X-Usuario-Uid", description="Solo AUTH_MODE=dev: uid del usuario. Se ignora en "
-               "AUTH_MODE=identity_platform, que exige Authorization: Bearer."),
+               "AUTH_MODE=identity_platform, que exige la cookie de sesión."),
     ] = None,
 ) -> Actor:
     if settings.auth_mode == AUTH_MODE_DEV:
         return _actor_dev(factory, x_usuario_uid)
     if settings.auth_mode == AUTH_MODE_IDENTITY_PLATFORM:
-        return _actor_identity_platform(factory, verificador, request)
+        return _actor_sesion(factory, request)
     # Fallo cerrado ante cualquier otro valor.
-    raise CredencialesBearerInvalidas()
+    raise sesiones.SesionInvalida()
 
 
 def obtener_reloj(

@@ -2,7 +2,8 @@
 
 Usa verificadores simulados (tests/verificador_simulado.py) inyectados de forma
 explícita en create_app, con ENVIRONMENT=test. No hay validación criptográfica:
-eso es C4.
+eso es C4. Desde C6 el Bearer solo se acepta en POST /sesiones; los endpoints
+de negocio usan la sesión de servidor creada con él.
 """
 
 import logging
@@ -25,6 +26,7 @@ from app.core.seguridad import (
 from app.main import AutenticacionNoDisponible, create_app
 from app.models import Usuario
 from tests.conftest import Datos
+from tests.sesiones_ayuda import URL_BASE, abrir_sesion, identidad
 from tests.verificador_simulado import (
     VerificadorConFalloInterno,
     VerificadorQueRechazaConToken,
@@ -64,19 +66,25 @@ def bearer(token: str) -> dict[str, str]:
 def verificador(datos: Datos) -> VerificadorSimulado:
     return VerificadorSimulado({
         # C5: identidades con MFA TOTP completado; la política MFA se prueba en test_mfa_totp.py.
-        T_ADMIN: IdentidadVerificada(uid=datos.admin.uid, segundo_factor="totp"),
-        T_OP_CENTRO: IdentidadVerificada(uid=datos.op_centro.uid, segundo_factor="totp"),
-        T_OP_NORTE: IdentidadVerificada(uid=datos.op_norte.uid, segundo_factor="totp"),
-        T_DESCONOCIDO: IdentidadVerificada(uid="uid-que-no-existe-en-postgresql", segundo_factor="totp"),
+        # C6: además, autenticación reciente (auth_time) para poder crear la sesión.
+        T_ADMIN: identidad(datos.admin.uid),
+        T_OP_CENTRO: identidad(datos.op_centro.uid),
+        T_OP_NORTE: identidad(datos.op_norte.uid),
+        T_DESCONOCIDO: identidad("uid-que-no-existe-en-postgresql"),
     })
 
 
 @pytest.fixture
 def cliente_ip(settings: Settings, engine, verificador):
     app = create_app(settings_ip(settings), verificador=verificador)
-    with TestClient(app) as cliente:
+    with TestClient(app, base_url=URL_BASE) as cliente:
         yield cliente
     app.state.engine.dispose()
+
+
+def crear(cliente, cabeceras):  # type: ignore[no-untyped-def]
+    """C6: el adaptador Bearer se ejerce en POST /sesiones."""
+    return cliente.post("/sesiones", headers=cabeceras)
 
 
 def assert_401(r, error: str | None = "invalid_token") -> None:
@@ -90,24 +98,27 @@ def assert_401(r, error: str | None = "invalid_token") -> None:
 
 
 def test_bearer_valido_resuelve_usuario_y_respeta_rol_y_sede(cliente_ip, datos: Datos, verificador):
-    assert cliente_ip.get("/sedes", headers=bearer(T_ADMIN)).status_code == 200
+    admin, op = abrir_sesion(cliente_ip, T_ADMIN), abrir_sesion(cliente_ip, T_OP_CENTRO)
+    assert cliente_ip.get("/sedes", headers=admin).status_code == 200
     # C1 intacto: el operador solo consulta el detalle de su sede; el admin, todas.
-    assert cliente_ip.get(f"/sedes/{datos.centro}/inventario", headers=bearer(T_OP_CENTRO)).status_code == 200
-    r = cliente_ip.get(f"/sedes/{datos.norte}/inventario", headers=bearer(T_OP_CENTRO))
+    assert cliente_ip.get(f"/sedes/{datos.centro}/inventario", headers=op).status_code == 200
+    r = cliente_ip.get(f"/sedes/{datos.norte}/inventario", headers=op)
     assert r.status_code == 403 and r.json()["codigo"] == "PERMISO_DENEGADO"
     for sede in (datos.centro, datos.norte, datos.sur):
-        assert cliente_ip.get(f"/sedes/{sede}/inventario", headers=bearer(T_ADMIN)).status_code == 200
-    assert verificador.tokens_recibidos.count(T_OP_CENTRO) == 2
+        assert cliente_ip.get(f"/sedes/{sede}/inventario", headers=admin).status_code == 200
+    # El token solo se verificó al crear la sesión.
+    assert verificador.tokens_recibidos.count(T_OP_CENTRO) == 1
 
 
 def test_bearer_valido_en_escrituras_con_permisos_por_sede(cliente_ip, datos: Datos):
+    op = abrir_sesion(cliente_ip, T_OP_CENTRO)
     cuerpo = {"lineas": [{"presentacion_id": datos.acetaminofen, "fabricante_id": datos.fab_alfa,
                           "numero_lote": "C3", "fecha_vencimiento": "2099-01-01", "cantidad": 2}]}
     propia = cliente_ip.post(f"/sedes/{datos.centro}/entradas", json=cuerpo,
-                             headers={**bearer(T_OP_CENTRO), "Idempotency-Key": uuid.uuid4().hex})
+                             headers={**op, "Idempotency-Key": uuid.uuid4().hex})
     assert propia.status_code == 201, propia.text
     ajena = cliente_ip.post(f"/sedes/{datos.norte}/entradas", json=cuerpo,
-                            headers={**bearer(T_OP_CENTRO), "Idempotency-Key": uuid.uuid4().hex})
+                            headers={**op, "Idempotency-Key": uuid.uuid4().hex})
     assert ajena.status_code == 403 and ajena.json()["codigo"] == "PERMISO_DENEGADO", ajena.text
 
 
@@ -115,26 +126,26 @@ def test_reglas_de_reserva_se_mantienen_con_bearer(cliente_ip, datos: Datos):
     """D2: el administrador no crea reservas, también autenticado por Bearer."""
     r = cliente_ip.post("/reservas", json={"sede_recogida_id": datos.norte, "presentacion_id": datos.acetaminofen,
                                            "cantidad": 1},
-                        headers={**bearer(T_ADMIN), "Idempotency-Key": uuid.uuid4().hex})
+                        headers={**abrir_sesion(cliente_ip, T_ADMIN), "Idempotency-Key": uuid.uuid4().hex})
     # Debe ser el 403 de la regla D2, no un rechazo de autenticación o de MFA.
     assert r.status_code == 403 and r.json()["codigo"] == "PERMISO_DENEGADO", r.text
 
 
 def test_esquema_bearer_sin_distinguir_mayusculas(cliente_ip):
-    assert cliente_ip.get("/sedes", headers={"Authorization": f"bearer {T_ADMIN}"}).status_code == 200
-    assert cliente_ip.get("/sedes", headers={"Authorization": f"BEARER {T_ADMIN}"}).status_code == 200
+    assert crear(cliente_ip, {"Authorization": f"bearer {T_ADMIN}"}).status_code == 201
+    assert crear(cliente_ip, {"Authorization": f"BEARER {T_ADMIN}"}).status_code == 201
 
 
 # --------------------------------------------------------- rechazos 401
 
 
 def test_sin_authorization_responde_401_bearer(cliente_ip):
-    assert_401(cliente_ip.get("/sedes"), error=None)
+    assert_401(crear(cliente_ip, {}), error=None)
 
 
 @pytest.mark.parametrize("valor", ["", " ", "Bearer", "Bearer ", "Bearer  ", "Bearer\t"])
 def test_bearer_vacio_responde_401(cliente_ip, valor):
-    assert_401(cliente_ip.get("/sedes", headers={"Authorization": valor}), error="invalid_request")
+    assert_401(crear(cliente_ip, {"Authorization": valor}), error="invalid_request")
 
 
 @pytest.mark.parametrize("valor", [
@@ -152,43 +163,46 @@ def test_bearer_vacio_responde_401(cliente_ip, valor):
     "Bearer " + "a" * (LONGITUD_MAXIMA_TOKEN + 1),
 ])
 def test_bearer_malformado_responde_401(cliente_ip, valor, verificador):
-    assert_401(cliente_ip.get("/sedes", headers={"Authorization": valor}), error="invalid_request")
+    assert_401(crear(cliente_ip, {"Authorization": valor}), error="invalid_request")
     assert verificador.tokens_recibidos == []  # ni siquiera llega al verificador
 
 
 def test_authorization_duplicado_responde_401(cliente_ip, verificador):
-    r = cliente_ip.get("/sedes", headers=[("Authorization", f"Bearer {T_ADMIN}"),
-                                          ("Authorization", f"Bearer {T_OP_CENTRO}")])
+    r = cliente_ip.post("/sesiones", headers=[("Authorization", f"Bearer {T_ADMIN}"),
+                                              ("Authorization", f"Bearer {T_OP_CENTRO}")])
     assert_401(r, error="invalid_request")
     assert verificador.tokens_recibidos == []
 
 
 def test_token_rechazado_por_el_verificador_responde_401(cliente_ip, verificador):
-    assert_401(cliente_ip.get("/sedes", headers=bearer(T_RECHAZADO)))
+    assert_401(crear(cliente_ip, bearer(T_RECHAZADO)))
     assert verificador.tokens_recibidos == [T_RECHAZADO]
 
 
 def test_uid_verificado_inexistente_en_postgresql_responde_401(cliente_ip):
-    r = cliente_ip.get("/sedes", headers=bearer(T_DESCONOCIDO))
+    r = crear(cliente_ip, bearer(T_DESCONOCIDO))
     assert_401(r)
     assert "uid-que-no-existe" not in r.text
 
 
 def test_usuario_inactivo_responde_401(cliente_ip, factory, datos: Datos):
-    assert cliente_ip.get("/sedes", headers=bearer(T_OP_NORTE)).status_code == 200
+    sesion = abrir_sesion(cliente_ip, T_OP_NORTE)
+    assert cliente_ip.get("/sedes", headers=sesion).status_code == 200
     with factory() as session, session.begin():
         session.execute(update(Usuario).where(Usuario.uid_externo == datos.op_norte.uid).values(activo=False))
-    assert_401(cliente_ip.get("/sedes", headers=bearer(T_OP_NORTE)))
+    # La sesión ya abierta deja de servir y no se puede crear otra.
+    r = cliente_ip.get("/sedes", headers=sesion)
+    assert r.status_code == 401 and r.json()["codigo"] == "NO_AUTENTICADO", r.text
+    assert_401(crear(cliente_ip, bearer(T_OP_NORTE)))
 
 
 def test_usuario_sin_rol_responde_401(settings, engine, factory, datos: Datos):
     with factory() as session, session.begin():
         session.add(Usuario(uid_externo="t-sin-rol", nombre_visible="Sin rol"))
     app = create_app(settings_ip(settings),
-                     verificador=VerificadorSimulado({"tok.sin.rol": IdentidadVerificada(uid="t-sin-rol",
-                                                                                          segundo_factor="totp")}))
-    with TestClient(app) as cliente:
-        assert_401(cliente.get("/sedes", headers=bearer("tok.sin.rol")))
+                     verificador=VerificadorSimulado({"tok.sin.rol": identidad("t-sin-rol")}))
+    with TestClient(app, base_url=URL_BASE) as cliente:
+        assert_401(crear(cliente, bearer("tok.sin.rol")))
     app.state.engine.dispose()
 
 
@@ -196,20 +210,29 @@ def test_usuario_sin_rol_responde_401(settings, engine, factory, datos: Datos):
 
 
 def test_x_usuario_uid_sin_bearer_no_autentica(cliente_ip, datos: Datos, verificador):
-    assert_401(cliente_ip.get("/sedes", headers={"X-Usuario-Uid": datos.admin.uid}), error=None)
+    assert_401(crear(cliente_ip, {"X-Usuario-Uid": datos.admin.uid}), error=None)
+    r = cliente_ip.get("/sedes", headers={"X-Usuario-Uid": datos.admin.uid})
+    assert r.status_code == 401 and r.json()["codigo"] == "SESION_INVALIDA"
+    assert verificador.tokens_recibidos == []
+
+
+def test_bearer_no_autentica_endpoints_de_negocio(cliente_ip, verificador):
+    """C6: un Bearer válido no sustituye a la sesión (no eludiría la inactividad)."""
+    r = cliente_ip.get("/sedes", headers=bearer(T_ADMIN))
+    assert r.status_code == 401 and r.json()["codigo"] == "SESION_INVALIDA"
     assert verificador.tokens_recibidos == []
 
 
 def test_x_usuario_uid_junto_a_bearer_se_ignora(cliente_ip, datos: Datos):
-    """El Bearer del operador de Centro manda; la cabecera del admin no eleva privilegios."""
-    cabeceras = {**bearer(T_OP_CENTRO), "X-Usuario-Uid": datos.admin.uid}
+    """La sesión del operador de Centro manda; la cabecera del admin no eleva privilegios."""
+    cabeceras = {**abrir_sesion(cliente_ip, T_OP_CENTRO), "X-Usuario-Uid": datos.admin.uid}
     assert cliente_ip.get(f"/sedes/{datos.centro}/inventario", headers=cabeceras).status_code == 200
     r = cliente_ip.get(f"/sedes/{datos.norte}/inventario", headers=cabeceras)
     assert r.status_code == 403 and r.json()["codigo"] == "PERMISO_DENEGADO", r.text
 
 
 def test_x_usuario_uid_con_token_rechazado_no_autentica(cliente_ip, datos: Datos):
-    assert_401(cliente_ip.get("/sedes", headers={**bearer(T_RECHAZADO), "X-Usuario-Uid": datos.admin.uid}))
+    assert_401(crear(cliente_ip, {**bearer(T_RECHAZADO), "X-Usuario-Uid": datos.admin.uid}))
 
 
 # ------------------------------------------------- tokens fuera de respuestas y registros
@@ -222,13 +245,13 @@ def test_ningun_token_en_respuestas_ni_registros(settings, engine, datos: Datos,
         (VerificadorSimulado({}), 401),                 # rechazado
         (VerificadorQueRechazaConToken(), 401),         # rechazo cuyo mensaje contiene el token
         (VerificadorConFalloInterno(), 503),            # excepción inesperada con el token
-        (VerificadorSimulado({secreto: IdentidadVerificada(uid="uid-inexistente", segundo_factor="totp")}), 401),
+        (VerificadorSimulado({secreto: identidad("uid-inexistente")}), 401),
     ]
     for verificador, esperado in casos:
         app = create_app(settings_ip(settings), verificador=verificador)
-        with TestClient(app, raise_server_exceptions=True) as cliente:
+        with TestClient(app, base_url=URL_BASE, raise_server_exceptions=True) as cliente:
             for cabeceras in (bearer(secreto), {**bearer(secreto), "X-Usuario-Uid": datos.admin.uid}):
-                r = cliente.get("/sedes", headers=cabeceras)
+                r = crear(cliente, cabeceras)
                 assert r.status_code == esperado, (type(verificador).__name__, r.text)
                 assert secreto not in r.text
                 assert all(secreto not in v for v in r.headers.values())
@@ -238,8 +261,8 @@ def test_ningun_token_en_respuestas_ni_registros(settings, engine, datos: Datos,
 
 def test_fallo_interno_del_verificador_responde_503_generico(settings, engine, datos: Datos):
     app = create_app(settings_ip(settings), verificador=VerificadorConFalloInterno())
-    with TestClient(app) as cliente:
-        r = cliente.get("/sedes", headers=bearer(T_ADMIN))
+    with TestClient(app, base_url=URL_BASE) as cliente:
+        r = crear(cliente, bearer(T_ADMIN))
     app.state.engine.dispose()
     assert r.status_code == 503
     assert r.json() == {"codigo": "AUTENTICACION_NO_DISPONIBLE",
@@ -248,8 +271,8 @@ def test_fallo_interno_del_verificador_responde_503_generico(settings, engine, d
 
 def test_verificador_que_no_devuelve_identidad_falla_cerrado(settings, engine, datos: Datos):
     app = create_app(settings_ip(settings), verificador=VerificadorSinContrato())
-    with TestClient(app) as cliente:
-        assert cliente.get("/sedes", headers=bearer(T_ADMIN)).status_code == 503
+    with TestClient(app, base_url=URL_BASE) as cliente:
+        assert crear(cliente, bearer(T_ADMIN)).status_code == 503
     app.state.engine.dispose()
 
 
@@ -258,7 +281,7 @@ def test_verificador_que_no_devuelve_identidad_falla_cerrado(settings, engine, d
 
 def test_sin_verificador_tras_crear_la_app_falla_cerrado(cliente_ip):
     cliente_ip.app.state.verificador_token = None
-    assert_401(cliente_ip.get("/sedes", headers=bearer(T_ADMIN)))
+    assert_401(crear(cliente_ip, bearer(T_ADMIN)))
 
 
 @pytest.fixture

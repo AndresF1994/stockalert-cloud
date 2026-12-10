@@ -18,9 +18,11 @@ Este módulo añade solo lo que el SDK no cubre:
   FIREBASE_AUTH_EMULATOR_HOST definido, el SDK acepta tokens SIN firma. Se
   comprueba al construir y antes de cada verificación.
 
-Revocación: `check_revoked=False` de forma provisional (evita una llamada remota
-por petición). La revocación efectiva llega con C6 (sesiones en el servidor);
-hoy el estado `usuario.activo` de PostgreSQL se comprueba en cada petición.
+Revocación (C6): el ID token solo se usa para CREAR una sesión de servidor
+(POST /sesiones), así que se verifica con `check_revoked=True`: el SDK consulta
+la cuenta en Identity Platform y rechaza tokens revocados (revokeRefreshTokens)
+y cuentas deshabilitadas o inexistentes. La revocación posterior la gestionan
+las sesiones de servidor y `usuario.activo` en cada petición.
 """
 
 import os
@@ -108,11 +110,13 @@ class VerificadorIdentityPlatform:
         _exigir_sin_emulador()
         try:
             claims = auth.verify_id_token(
-                token, app=self._app, check_revoked=False, clock_skew_seconds=TOLERANCIA_RELOJ_SEGUNDOS
+                token, app=self._app, check_revoked=True, clock_skew_seconds=TOLERANCIA_RELOJ_SEGUNDOS
             )
         except auth.CertificateFetchError:
             raise ProveedorCertificadosNoDisponible("No se pudieron obtener los certificados públicos.") from None
-        except auth.InvalidIdTokenError:  # incluye ExpiredIdTokenError
+        except (auth.InvalidIdTokenError, auth.UserDisabledError, auth.UserNotFoundError):
+            # Incluye ExpiredIdTokenError y RevokedIdTokenError. Cualquier otro
+            # FirebaseError (Identity Platform no disponible) se propaga: 503.
             raise TokenRechazado("ID token rechazado por firebase_admin") from None
         except (ValueError, TypeError, AttributeError, KeyError):
             # Contenido del token con una forma inesperada (p. ej. payload que

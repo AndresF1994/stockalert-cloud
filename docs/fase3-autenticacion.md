@@ -1,17 +1,21 @@
 # Fase 3 — Autenticación con Identity Platform
 
 Documento técnico de la fase 3. Las decisiones aprobadas están en
-`docs/01-alcance.md` (§8.9 a §8.12) y en `CLAUDE.md` §5. Lo marcado como
+`docs/01-alcance.md` (§8.9 a §8.14) y en `CLAUDE.md` §5. Lo marcado como
 **[POR VERIFICAR]** no se ha comprobado contra la documentación oficial ni con
 pruebas y no debe darse por cierto. Lo marcado **[VERIFICADO EN EL CÓDIGO]** se
 comprobó leyendo el código de `firebase-admin` 7.8.0 instalado y con pruebas
 locales.
 
-> **No está listo para producción.** Faltan sesiones revocables con
-> inactividad de 15 minutos (C6), auditoría (C7), el frontend de inscripción y
-> desafío TOTP (fase 5) y la verificación con Identity Platform real (§6.3).
+> **No está listo para producción.** Faltan auditoría (C7), el frontend de
+> inscripción y desafío TOTP (fase 5) y la verificación con Identity Platform
+> real (§6.3 y §7.6).
 
 ## 1. Flujo de una petición (`AUTH_MODE=identity_platform`)
+
+Desde C6 el flujo tiene dos fases (detalle en §7):
+
+**Creación de la sesión: `POST /sesiones`**, la única ruta que acepta Bearer.
 
 ```
 Authorization: Bearer <ID token>
@@ -19,10 +23,19 @@ Authorization: Bearer <ID token>
   → verificar_token             (app/core/seguridad.py)          delega en el verificador seleccionado por create_app
       └ VerificadorIdentityPlatform.verificar  (app/core/identity_platform.py)
           ├ sin FIREBASE_AUTH_EMULATOR_HOST (en cada petición)
-          ├ firebase_admin.auth.verify_id_token(check_revoked=False, clock_skew_seconds=5)
+          ├ firebase_admin.auth.verify_id_token(check_revoked=True, clock_skew_seconds=5)
           └ auth_time presente y no futuro; sin tenant
   → exigir_mfa_totp             (app/core/seguridad.py)          sign_in_second_factor == "totp" (C5), si no 403
-  → resolver_actor(uid)         (app/services/autorizacion.py)   usuario activo + rol + sede en PostgreSQL
+  → crear_sesion                (app/services/sesiones.py)       auth_time ≤ 5 min; usuario activo con rol; inserta la sesión
+  → cookies __Host- de sesión y CSRF + csrf_token en el cuerpo
+```
+
+**Resto de endpoints protegidos:** solo la cookie de sesión.
+
+```
+Cookie __Host-stockalert-sesion (+ X-CSRF-Token en POST/PUT/PATCH/DELETE)
+  → validar_sesion              (app/services/sesiones.py)       UPDATE condicional: no revocada, inactividad ≤ 15 min,
+                                                                 duración máxima; CSRF; usuario activo + rol + sede
   → Actor                       (mismas reglas PN-02, C1 y D1–D5 que en modo dev)
 ```
 
@@ -85,14 +98,18 @@ leer la variable en cada llamada; entre la comprobación propia y la del SDK
 queda una ventana mínima que solo explotaría quien ya pudiera modificar el
 entorno del proceso.
 
-### 3.4 Revocación (provisional)
+### 3.4 Revocación (C6)
 
-`check_revoked=False`: no se consulta Identity Platform en cada petición. Un
-token emitido sigue siendo criptográficamente válido hasta su `exp` (una hora
-**[POR VERIFICAR]**) aunque se revoquen los refresh tokens o se deshabilite el
-usuario en Identity Platform. Mitigación actual: `usuario.activo` en PostgreSQL
-se comprueba en cada petición. **La revocación efectiva se completa en C6** con
-sesiones en el servidor (revocables, inactividad de 15 minutos).
+`check_revoked=True`. Como el ID token solo se usa para crear sesiones, la
+consulta a Identity Platform ocurre una vez por inicio de sesión. El SDK
+**[VERIFICADO EN EL CÓDIGO]** llama a `auth.Client.get_user(uid)` y rechaza
+tokens emitidos antes de `tokens_valid_after_timestamp` (revokeRefreshTokens) y
+cuentas deshabilitadas; una cuenta inexistente también se rechaza (401). Si
+Identity Platform no responde, 503. Después, la revocación la gobiernan las
+sesiones de servidor (§7) y `usuario.activo`.
+
+**[POR VERIFICAR]** El permiso IAM que necesita la cuenta de servicio de Cloud
+Run para `get_user` (lectura de usuarios de Identity Platform).
 
 ## 4. Dependencias
 
@@ -189,15 +206,87 @@ integración real antes de producción:
 - **Administrador sin MFA:** también queda bloqueado; debe existir un
   procedimiento de emergencia fuera de la aplicación (consola de GCP con IAM)
   **[PENDIENTE de definir]**.
-- **Revocación:** sigue `check_revoked=False`; un token con TOTP vale hasta su
-  `exp`. Se resuelve en C6 (sesiones en el servidor).
+- **Revocación:** resuelta en C6 (§3.4 y §7).
 - **Fuerza del segundo factor:** la API confía en que Identity Platform solo
   emite `"totp"` tras resolver el desafío; no se valida nada más del TOTP en el
   backend (es el diseño previsto).
 
-## 7. Pendientes para C6 y siguientes
+## 7. Sesiones de servidor (C6)
 
-- **C6 (sesiones):** el ID token no se puede acortar a 15 minutos
-  **[POR VERIFICAR]**; se requiere una sesión en el servidor (migración nueva).
-  `autenticado_en` (`auth_time`) permitirá exigir un inicio de sesión reciente.
-- Documentación del esquema Bearer y del 403 `MFA_REQUERIDO` en OpenAPI (C8).
+### 7.1 Modelo (migración `0002`, tabla `sesion`)
+
+- Una fila por inicio de sesión y dispositivo, ligada a `usuario_id` y al `uid`
+  del ID token que la creó (se comprueba en cada petición).
+- `hash_identificador` y `hash_csrf`: SHA-256 de secretos aleatorios de 256 bits
+  (`secrets.token_urlsafe(32)`). El valor de la cookie y el token CSRF **nunca**
+  se guardan. Al ser secretos de alta entropía, SHA-256 sin sal es suficiente.
+- `segundo_factor` con restricción `= 'totp'`: la base de datos no admite una
+  sesión sin MFA TOTP.
+- `autenticado_en` (`auth_time`), `creada_en`, `ultima_actividad_en`,
+  `expira_en`, `revocada_en` + `motivo_revocacion` (`CIERRE`,
+  `REVOCACION_INDIVIDUAL`, `REVOCACION_TOTAL`, `REEMPLAZADA`) y `dispositivo`
+  (User-Agent, solo descriptivo).
+
+### 7.2 Reglas
+
+| Regla | Valor | Estado |
+|---|---|---|
+| Inactividad máxima | 15 minutos, reloj de PostgreSQL | APROBADO |
+| Autenticación reciente para crear la sesión | `auth_time` ≤ 5 minutos; si no, 401 `AUTENTICACION_RECIENTE_REQUERIDA` | Implementado |
+| Duración máxima absoluta | 12 horas | **[PROVISIONAL]**, constante `DURACION_MAXIMA` |
+| Renovación | Solo la actividad de una sesión vigente; nunca se reactiva una vencida | Implementado |
+
+- Validación en un **único UPDATE condicional** (no revocada, inactividad y
+  duración vigentes) que registra la actividad. Una revocación concurrente ya
+  confirmada prevalece (READ COMMITTED reevalúa la condición tras la espera;
+  probado).
+- Todo fallo de sesión responde 401 `SESION_INVALIDA`, sin distinguir causa.
+- Un nuevo inicio de sesión en el mismo navegador revoca la sesión anterior
+  (`REEMPLAZADA`).
+
+### 7.3 Cookies y CSRF
+
+- `__Host-stockalert-sesion`: `Secure`, `HttpOnly`, `SameSite=Strict`,
+  `Path=/`, sin `Domain`, `Max-Age` = duración máxima.
+- `__Host-stockalert-csrf`: igual pero legible por JavaScript (patrón *double
+  submit* validado contra el hash del servidor). Los métodos no seguros exigen
+  `X-CSRF-Token`, comparado en tiempo constante; si falta o no corresponde, 403
+  `CSRF_INVALIDO` y la operación no se ejecuta. `POST /sesiones` no lo exige:
+  requiere un Bearer, que un sitio ajeno no puede enviar.
+- Respuestas de sesión con `Cache-Control: no-store`.
+
+### 7.4 Endpoints (solo `AUTH_MODE=identity_platform`)
+
+| Método | Ruta | Autenticación | Efecto |
+|---|---|---|---|
+| POST | `/sesiones` | Bearer (ID token reciente con TOTP) | Crea la sesión y las cookies |
+| GET | `/sesiones` | Cookie | Sesiones vigentes propias (`actual` marca la de la petición) |
+| DELETE | `/sesiones/actual` | Cookie + CSRF | Cierra la sesión actual y borra las cookies |
+| DELETE | `/sesiones/{id}` | Cookie + CSRF | Revoca una sesión propia (404 si no es propia o ya no está activa) |
+| DELETE | `/sesiones` | Cookie + CSRF | Revoca todas las sesiones propias |
+
+Un Bearer **no** autentica los endpoints de negocio: eludiría la inactividad de
+15 minutos. La revocación de sesiones de **otros** usuarios queda para el
+servicio de administración de identidades (C9).
+
+### 7.5 Pruebas
+
+`tests/test_sesiones.py`: atributos de cookies, secretos solo como hash,
+autenticación reciente, inactividad y duración máxima sin renovación,
+dispositivos independientes, revocación individual, total y de la sesión
+actual, reutilización, reemplazo, CSRF, revocación concurrente y uso
+concurrente. La revocación en Identity Platform, en
+`tests/test_verificador_identity_platform.py`.
+
+### 7.6 Riesgos y pendientes
+
+- **Alojamiento del frontend [POR VERIFICAR]:** las cookies `__Host-` con
+  `SameSite=Strict` exigen que el frontend y la API compartan sitio (mismo
+  dominio registrable) y HTTPS. Si se usa Firebase Hosting con reescritura a
+  Cloud Run, solo se reenvía la cookie `__session`; habría que adaptar el nombre
+  y revisar el diseño.
+- Duración máxima de 12 horas provisional: requiere confirmación del equipo.
+- Limpieza periódica de sesiones antiguas (retención) no implementada.
+- Sin límite de sesiones simultáneas por usuario.
+- Cada petición autenticada escribe en `sesion` (registro de actividad).
+- Documentación de cookies, Bearer y errores en OpenAPI: C8.

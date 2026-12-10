@@ -469,7 +469,7 @@ cambios: el actor resuelto es el mismo en ambos modos.
 
 Implementación en `app/core/identity_platform.py` y `app/main.py`; detalle en
 `docs/fase3-autenticacion.md`. **La aplicación aún no está lista para
-producción**: faltaban MFA (C5, §8.13) y faltan las sesiones (C6).
+producción**: MFA (C5, §8.13) y sesiones (C6, §8.14) ya están implementados; faltan auditoría (C7) y la verificación con Identity Platform real.
 
 | Regla | Comportamiento |
 |---|---|
@@ -497,6 +497,22 @@ operadores. Implementación en `app/core/seguridad.py` (`exigir_mfa_totp`) y
 | Sin cambios | Modo `dev` (sin MFA, solo local y pruebas), endpoints públicos, PN-02, C1 y D1–D5 |
 | Fuera del backend | Inscripción y desafío TOTP con Firebase JavaScript SDK (fase 5); FastAPI no genera ni verifica códigos TOTP |
 | Pendiente | Comprobar con Identity Platform real la renovación de tokens y el primer acceso tras la inscripción; procedimiento de recuperación de MFA (C9) |
+
+### 8.14 Sesiones de servidor revocables, fase 3 (C6)
+
+Desarrolla la decisión aprobada de sesiones independientes y revocables con
+inactividad máxima de 15 minutos. Detalle en `docs/fase3-autenticacion.md` §7.
+
+| Regla | Comportamiento |
+|---|---|
+| Creación | `POST /sesiones` con Bearer: ID token verificado (`check_revoked=True`), MFA TOTP y `auth_time` ≤ 5 minutos; usuario activo con rol |
+| Uso | Endpoints protegidos solo con la cookie de sesión; el Bearer no los autentica |
+| Vigencia | Inactividad ≤ 15 minutos (APROBADO) y duración máxima de 12 horas **[PROVISIONAL]**, con el reloj de PostgreSQL; sin renovación de sesiones vencidas |
+| Almacenamiento | Tabla `sesion` (migración `0002`); identificador y token CSRF solo como SHA-256; la BD exige `segundo_factor = 'totp'` |
+| Cookies | `__Host-`, `Secure`, `HttpOnly` (la de sesión), `SameSite=Strict` |
+| CSRF | `X-CSRF-Token` obligatorio en métodos no seguros (403 `CSRF_INVALIDO`) |
+| Revocación | Sesión actual, una sesión propia o todas; la de otros usuarios queda para C9 |
+| Sin cambios | Modo `dev`, PN-02, C1 y D1–D5 |
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

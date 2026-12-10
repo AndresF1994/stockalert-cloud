@@ -292,19 +292,24 @@ Detalle en `docs/01-alcance.md` §8.8.
   emulador en la nube; `X-Usuario-Uid` nunca sustituye al Bearer.
 - **Adaptador Bearer [fase 3 C3]** (`docs/01-alcance.md` §8.11 y
   `docs/fase3-autenticacion.md`): en `identity_platform`, `Authorization:
-  Bearer` → verificador inyectado explícitamente en `create_app` → usuario
+  Bearer` (desde C6, solo en `POST /sesiones`) → verificador inyectado explícitamente en `create_app` → usuario
   activo con rol y sede en PostgreSQL. Los verificadores simulados viven en
   `tests/` y solo se aceptan con `ENVIRONMENT=test` fuera de Cloud Run.
 - **Verificador real [fase 3 C4]** (`docs/01-alcance.md` §8.12):
   `firebase_admin.auth.verify_id_token()` con ADC y `GCP_PROJECT_ID`; nunca un
   verificador JWT propio ni tokens decodificados sin firma. Sin emulador con el
-  verificador real. `check_revoked=False` provisional hasta C6. Aún **no** apto
-  para producción (faltan sesiones).
+  verificador real. Desde C6, `check_revoked=True` (solo al crear sesiones).
 - **MFA TOTP obligatorio [fase 3 C5]** (`docs/01-alcance.md` §8.13): en
   `identity_platform`, todo endpoint protegido exige
   `firebase.sign_in_second_factor == "totp"` en el token verificado (403
   `MFA_REQUERIDO` si no), para todos los roles. Nunca confiar en declaraciones
   del cliente ni generar o verificar códigos TOTP en el backend.
+- **Sesiones de servidor [fase 3 C6]** (`docs/01-alcance.md` §8.14): el Bearer
+  solo se acepta en `POST /sesiones` (ID token con TOTP y `auth_time` ≤ 5 min);
+  el resto de endpoints exige la cookie `__Host-` (Secure, HttpOnly,
+  SameSite=Strict) y `X-CSRF-Token` en métodos no seguros. Inactividad máxima de
+  15 minutos con el reloj de la BD, sin renovar sesiones vencidas; secretos solo
+  como SHA-256; revocación individual y total.
 - **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
   §8.9):
   - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las

@@ -11,7 +11,7 @@ from app.models.inventario import (
     TipoMovimiento,
 )
 from app.models.reservas import Reserva, ReservaAsignacion, ReservaHistorial
-from app.models.seguridad import AsignacionRol, Usuario
+from app.models.seguridad import AsignacionRol, Sesion, Usuario
 from app.models.soporte import (
     Alerta,
     Idempotencia,
@@ -40,6 +40,7 @@ __all__ = [
     "ReservaAsignacion",
     "ReservaHistorial",
     "Sede",
+    "Sesion",
     "StockMinimo",
     "TipoMovimiento",
     "Usuario",

@@ -195,7 +195,7 @@ def test_api_no_arranca_con_configuracion_cloud_insegura(monkeypatch):
 def test_cabecera_de_desarrollo_no_autentica_fuera_de_modo_dev(client, datos: Datos):
     """Defensa en profundidad: aunque una aplicación ya creada recibiera una
     configuración identity_platform, X-Usuario-Uid no identifica a nadie y un
-    Bearer tampoco (no hay verificador hasta C3)."""
+    Bearer tampoco: desde C6 solo autentica la cookie de sesión de servidor."""
     assert client.get("/sedes", headers=cabeceras(datos.admin)).status_code == 200
     client.app.state.settings = crear(environment="test", auth_mode="identity_platform",
                                       gcp_project_id=PROYECTO_VALIDO)
@@ -203,7 +203,7 @@ def test_cabecera_de_desarrollo_no_autentica_fuera_de_modo_dev(client, datos: Da
                      {**cabeceras(datos.admin), "Authorization": "Bearer token-cualquiera"}):
         r = client.get("/sedes", headers=cabecera)
         assert r.status_code == 401, (cabecera, r.text)
-        assert r.json()["codigo"] == "NO_AUTENTICADO"
+        assert r.json()["codigo"] == "SESION_INVALIDA"
     r = client.post(f"/sedes/{datos.centro}/entradas", headers=cabeceras(datos.admin, "clave-c2-0001"),
                     json={"lineas": [{"presentacion_id": datos.acetaminofen, "fabricante_id": datos.fab_alfa,
                                       "numero_lote": "C2", "fecha_vencimiento": "2099-01-01", "cantidad": 1}]})

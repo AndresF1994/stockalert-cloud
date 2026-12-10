@@ -338,6 +338,9 @@ Detalle en `docs/01-alcance.md` §8.8.
   cuenta de servicio por componente; la aplicación nunca es propietaria de las
   tablas ni tiene DELETE, TRUNCATE o DDL (`scripts/sql/roles_produccion.sql`).
   Al añadir una tabla, actualizar ese script (la prueba lo exige).
+- **Stock mínimo [APROBADO 2026-12-10, fase 4 F4-1]** (`docs/01-alcance.md`
+  §8.19): alerta abierta si disponible vendible ≤ mínimo; se cierra si es mayor
+  o si se elimina el umbral. Nunca inventar umbrales.
 - **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
   §8.9):
   - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las

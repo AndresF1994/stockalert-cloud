@@ -563,6 +563,13 @@ Detalle en `docs/fase3-iam-despliegue.md`. Preparación documental y de código;
 | Servicio privado | `--no-allow-unauthenticated`; `roles/run.invoker` solo para `sa-api-publica` |
 | Base de datos | `scripts/sql/roles_produccion.sql`: sin DELETE, TRUNCATE ni DDL; auditoría solo SELECT e INSERT; probado ejecutando ambos servicios con esos roles |
 | Pendiente | Verificación en GCP real, ingress interno del servicio privado, retención de respaldos y auditoría (PN-11) |
+### 8.19 Eventos y alertas, fase 4
+
+| Bloque | Regla | Estado |
+|---|---|---|
+| F4-1 | La alerta de stock mínimo se abre si **disponible vendible ≤ mínimo** y se cierra si disponible > mínimo o si se elimina el umbral | **APROBADO** (2026-12-10, responsable del proyecto) |
+| F4-1 | Disponible vendible por sede (`app/services/alertas.py`): excluye vencidos, bloqueados, reservados y presentaciones no vendibles (misma definición que `GET /disponibilidad`); sin fila en `stock_minimo` no hay umbral ni alerta | Implementado |
+| F4-1 | Evaluación idempotente por (sede, presentación), serializada con un bloqueo de aviso; nunca modifica inventario ni reservas | Implementado |
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

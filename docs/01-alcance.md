@@ -582,6 +582,7 @@ Detalle en `docs/fase3-iam-despliegue.md`. Preparación documental y de código;
 | F4-5 | `GET /sedes/{id}/alertas` (filtros `estado`, `tipo`, `limite`) y `GET /sedes/{id}/umbrales`: administrador y operadores de esa sede (misma regla que C1) | Implementado |
 | F4-5 | `PUT /sedes/{id}/umbrales/{presentacion}`: solo administrador, **provisional** mientras PN-02.P1 siga pendiente; reevalúa la alerta en la misma transacción y se audita (`UMBRAL_STOCK_MINIMO_FIJADO`) | Implementado |
 | F4-5 | Sin cierre manual de alertas (no hay regla aprobada) ni eliminación de umbrales (el rol de BD no tiene DELETE); sin correo (PN-10 pendiente) | Decisión de implementación |
+| F4-6 | Adaptadores Pub/Sub (`app/eventos/pubsub.py`): publicación por la API REST con ADC y traducción de mensajes push a códigos HTTP; diseño de Cloud Run, IAM/OIDC, Scheduler, reintentos, mensajes fallidos, retención y costes en `docs/fase4-eventos-despliegue.md` | Preparado, sin desplegar |
 | Pendiente | Transporte Pub/Sub, endpoint o worker, seguridad del remitente (OIDC/IAM), tema de mensajes fallidos y retención de `evento_procesado`: PT-03. Cambios de catálogo (activar o desactivar una presentación) y de umbrales no emiten eventos: los cubrirá la conciliación (F4-4, PN-03.P2) | Pendiente |
 
 ## 9. Supuestos (pendientes de validación, PN-12)

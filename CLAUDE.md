@@ -347,6 +347,9 @@ Detalle en `docs/01-alcance.md` §8.8.
 - **API de alertas y umbrales [fase 4 F4-5]**: lectura por sede con
   `exigir_lectura_sede`; fijar umbrales solo administrador (provisional,
   PN-02.P1). No añadir cierre manual de alertas sin una regla aprobada.
+- **Integración de eventos [fase 4 F4-6]** (`docs/fase4-eventos-despliegue.md`):
+  adaptadores Pub/Sub preparados sin desplegar; el endpoint push no existe y
+  nunca irá en el servicio público. PT-03 sigue pendiente.
 - **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
   §8.9):
   - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las

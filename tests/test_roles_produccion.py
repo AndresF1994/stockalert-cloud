@@ -125,6 +125,7 @@ def test_la_auditoria_no_se_altera_con_los_roles_de_la_aplicacion(roles, setting
     motor = create_engine(con_rol(settings.database_url, rol))
     try:
         with pytest.raises(DBAPIError) as error, motor.begin() as c:
+            assert c.execute(text("SELECT current_user")).scalar_one() == rol  # nunca como superusuario
             c.execute(text(sentencia))
         assert "permission denied" in str(error.value.orig).lower() or "must be owner" in str(error.value.orig).lower()
     finally:

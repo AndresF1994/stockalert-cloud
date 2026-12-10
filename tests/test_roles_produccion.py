@@ -25,7 +25,7 @@ from tests.test_autenticacion_bearer import _entorno_limpio, settings_ip  # noqa
 from tests.verificador_simulado import VerificadorSimulado
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "sql" / "roles_produccion.sql"
-ROLES = ("stockalert_api", "stockalert_admin")
+ROLES = ("stockalert_api", "stockalert_admin", "stockalert_publicador")
 SOLO_ALTA = {"movimiento", "movimiento_detalle", "bloqueo_existencia", "reserva_historial", "operacion_auditoria",
              "outbox_evento"}
 
@@ -47,7 +47,24 @@ def fijar_rol(motor, rol: str) -> None:  # type: ignore[no-untyped-def]
     """Cada conexión del pool de la aplicación adopta el rol (equivale a
     iniciar sesión con un usuario IAM miembro de ese rol)."""
     motor.dispose()
-    event.listen(motor, "connect", lambda conexion, _registro: conexion.execute(f"SET ROLE {rol}"))
+
+    def al_conectar(conexion, _registro) -> None:  # type: ignore[no-untyped-def]
+        # Confirmado: un SET ROLE dentro de la transacción implícita se desharía
+        # con el rollback del pool y la conexión volvería a ser superusuario.
+        conexion.execute(f"SET SESSION ROLE {rol}")
+        conexion.commit()
+
+    def al_entregar(conexion, _registro, _proxy) -> None:  # type: ignore[no-untyped-def]
+        # Cada uso del pool comprueba que el rol sigue aplicado.
+        cursor = conexion.cursor()
+        cursor.execute("SELECT current_user")
+        actual = cursor.fetchone()[0]
+        cursor.close()
+        conexion.rollback()
+        assert actual == rol, f"conexión con {actual} en lugar de {rol}"
+
+    event.listen(motor, "connect", al_conectar)
+    event.listen(motor, "checkout", al_entregar)
 
 
 def privilegio(conexion, rol: str, tabla: str, permiso: str) -> bool:  # type: ignore[no-untyped-def]
@@ -77,6 +94,14 @@ def test_matriz_de_privilegios(roles):
         assert visibles == {"sede", "usuario", "asignacion_rol", "sesion", "operacion_auditoria"}
         assert not privilegio(c, "stockalert_admin", "sesion", "INSERT")  # no crea sesiones
         assert not privilegio(c, "stockalert_api", "usuario", "UPDATE")  # el público no administra empleados
+        # El publicador del outbox (F4-2) solo ve el outbox y solo cambia su estado de publicación.
+        assert {t for t in tablas if privilegio(c, "stockalert_publicador", t, "SELECT")} == {"outbox_evento"}
+        columnas = {"publicado_en", "intentos", "siguiente_intento_en", "ultimo_error"}
+        for columna in ("id", "tipo_evento", "agregado", "agregado_id", "payload", "creado_en", *columnas):
+            permitido = c.execute(text("SELECT has_column_privilege('stockalert_publicador', 'public.outbox_evento', "
+                                       ":c, 'UPDATE')"), {"c": columna}).scalar_one()
+            assert permitido == (columna in columnas), columna
+        assert not privilegio(c, "stockalert_publicador", "outbox_evento", "INSERT")
 
 
 @pytest.mark.parametrize("rol", ROLES)
@@ -149,3 +174,35 @@ def test_los_servicios_funcionan_con_sus_roles(roles, settings, datos: Datos, fa
         operaciones = set(s.execute(text("SELECT operacion FROM operacion_auditoria")).scalars())
     assert {"SESION_CREADA", "MOVIMIENTO_ENTRADA", "RESERVA_CREADA", "AUTORIZACION_DENEGADA", "EMPLEADO_CREADO",
             "EMPLEADO_ROL_CAMBIADO", "EMPLEADO_DESACTIVADO", "SESIONES_REVOCADAS"} <= operaciones
+
+
+def test_el_publicador_funciona_con_su_rol(roles, factory, datos: Datos):
+    from app.db.session import crear_session_factory
+    from app.services.publicador_outbox import publicar_pendientes
+    from app.services.registro import registrar_evento
+
+    with factory() as s, s.begin():
+        registrar_evento(s, tipo_evento="INVENTARIO_ACTUALIZADO", agregado="sede", agregado_id=1, payload={})
+        registrar_evento(s, tipo_evento="INVENTARIO_ACTUALIZADO", agregado="sede", agregado_id=2, payload={})
+
+    class Publicador:
+        def __init__(self) -> None:
+            self.n = 0
+
+        def publicar(self, mensaje) -> None:  # type: ignore[no-untyped-def]
+            self.n += 1
+            if mensaje.agregado_id == "2":
+                raise ConnectionError
+
+    motor = create_engine(roles.url)
+    fijar_rol(motor, "stockalert_publicador")
+    try:
+        with motor.connect() as c:
+            assert c.execute(text("SELECT current_user")).scalar_one() == "stockalert_publicador"
+        assert publicar_pendientes(crear_session_factory(motor), Publicador()) == (1, 1)
+        with pytest.raises(DBAPIError), motor.begin() as c:
+            c.execute(text("UPDATE outbox_evento SET payload = '{}'::jsonb"))
+        with pytest.raises(DBAPIError), motor.begin() as c:
+            c.execute(text("DELETE FROM outbox_evento"))
+    finally:
+        motor.dispose()

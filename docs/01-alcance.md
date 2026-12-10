@@ -570,6 +570,8 @@ Detalle en `docs/fase3-iam-despliegue.md`. Preparación documental y de código;
 | F4-1 | La alerta de stock mínimo se abre si **disponible vendible ≤ mínimo** y se cierra si disponible > mínimo o si se elimina el umbral | **APROBADO** (2026-12-10, responsable del proyecto) |
 | F4-1 | Disponible vendible por sede (`app/services/alertas.py`): excluye vencidos, bloqueados, reservados y presentaciones no vendibles (misma definición que `GET /disponibilidad`); sin fila en `stock_minimo` no hay umbral ni alerta | Implementado |
 | F4-1 | Evaluación idempotente por (sede, presentación), serializada con un bloqueo de aviso; nunca modifica inventario ni reservas | Implementado |
+| F4-2 | Publicador del outbox (`app/services/publicador_outbox.py`) con adaptador inyectable: entrega **al menos una vez** (marca publicado solo tras la confirmación del transporte; un fallo posterior produce un duplicado, nunca una pérdida), `FOR UPDATE SKIP LOCKED` para instancias concurrentes, reintentos sin límite con espera exponencial acotada (30 s a 1 h) y sin orden global garantizado. Migración `0004` (columnas nuevas) | Implementado; transporte y ejecución pendientes de PT-03 |
+| F4-2 | Rol de BD `stockalert_publicador`: solo lee el outbox y actualiza sus columnas de estado | Implementado (`scripts/sql/roles_produccion.sql`) |
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

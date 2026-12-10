@@ -286,6 +286,11 @@ Detalle en `docs/01-alcance.md` §8.8.
     opciones.
   - Pendiente: quién puede bloquear o desbloquear lotes y quién administra el
     catálogo y los umbrales (`docs/01-alcance.md` §8.5, PN-02.P1).
+- **`AUTH_MODE=dev` solo en local y pruebas [APROBADO, fase 3 C2]**
+  (`docs/01-alcance.md` §8.10): se rechaza con `ENVIRONMENT=cloud` o con
+  variables de Cloud Run; `identity_platform` exige `GCP_PROJECT_ID`; sin
+  emulador en la nube; la API no arranca en `identity_platform` hasta C3 y
+  `X-Usuario-Uid` nunca sustituye al Bearer.
 - **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
   §8.9):
   - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las

@@ -8,8 +8,9 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.config import Settings
+from app.core.config import AUTH_MODE_DEV, Settings
 from app.services.autorizacion import Actor, resolver_actor
+from app.services.errores import NoAutenticado
 from app.services.idempotencia import ejecutar_idempotente
 from app.services.reloj import Reloj, reloj_bd
 from app.services.transaccion import ejecutar_transaccion
@@ -38,11 +39,17 @@ def obtener_session(
 
 def obtener_actor(
     factory: Annotated[sessionmaker[Session], Depends(obtener_session_factory)],
+    settings: Annotated[Settings, Depends(obtener_settings)],
     x_usuario_uid: Annotated[
         str | None,
         Header(alias="X-Usuario-Uid", description="Solo AUTH_MODE=dev: uid del usuario (fase 3: token de Identity Platform)."),
     ] = None,
 ) -> Actor:
+    # Defensa en profundidad (C2): la cabecera de desarrollo solo identifica en
+    # AUTH_MODE=dev. En cualquier otro modo se ignora y, mientras C3 no
+    # implemente el verificador de ID tokens, toda petición queda sin autenticar.
+    if settings.auth_mode != AUTH_MODE_DEV:
+        raise NoAutenticado("Autenticación no disponible: se requiere un token Bearer válido.")
     # Sesión propia y breve: las escrituras abren su propia transacción y no
     # deben convivir con una segunda conexión retenida por la petición.
     with factory() as session:

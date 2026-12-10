@@ -72,9 +72,12 @@ bloqueados y vencidos, y usuarios de desarrollo `dev-admin`, `dev-op-centro`,
 ```bash
 uvicorn app.main:create_app --factory --reload   # http://localhost:8000/docs
 ```
-Autenticación de desarrollo (`AUTH_MODE=dev`, prohibida con
-`ENVIRONMENT=cloud`): cabecera `X-Usuario-Uid`. Las operaciones que modifican
-stock exigen `Idempotency-Key`.
+Autenticación de desarrollo (`AUTH_MODE=dev`): cabecera `X-Usuario-Uid`. Solo
+se admite con `ENVIRONMENT=local` o `test`; la configuración se rechaza con
+`ENVIRONMENT=cloud` o si hay variables de Cloud Run (`K_SERVICE`,
+`CLOUD_RUN_JOB`, …). `AUTH_MODE=identity_platform` exige `GCP_PROJECT_ID`, pero
+la API todavía no arranca en ese modo (fase 3: el verificador de ID tokens es
+el cambio C3). Las operaciones que modifican stock exigen `Idempotency-Key`.
 
 | Método | Ruta | Descripción |
 |---|---|---|

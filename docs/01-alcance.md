@@ -426,6 +426,26 @@ Puntos que C1 no define (pendientes, no se asumen):
 - Si las `asignaciones` (lote y existencia de la sede de recogida) de una
   reserva deben ocultarse al operador de la sede solicitante (D1).
 
+### 8.10 Configuración segura de la autenticación, fase 3 (C2)
+
+Desarrolla la decisión aprobada de que `AUTH_MODE=dev` solo existe en desarrollo
+local aislado y en pruebas, nunca en GCP. Implementación en `app/core/config.py`
+y `app/main.py`:
+
+| Regla | Comportamiento |
+|---|---|
+| Modos | `AUTH_MODE` admite `dev` e `identity_platform` |
+| `dev` | Solo con `ENVIRONMENT=local` o `test`. Se rechaza al cargar la configuración con `ENVIRONMENT=cloud` o si existe cualquier variable de Cloud Run: `K_SERVICE`, `K_REVISION`, `K_CONFIGURATION` (servicios) o `CLOUD_RUN_JOB`, `CLOUD_RUN_EXECUTION`, `CLOUD_RUN_TASK_INDEX`, `CLOUD_RUN_TASK_ATTEMPT`, `CLOUD_RUN_TASK_COUNT` (jobs), aunque esté vacía |
+| `identity_platform` | Exige `GCP_PROJECT_ID` con formato de ID de proyecto de GCP, sin valor por defecto. Los proyectos `demo-*` del emulador se rechazan en un entorno cloud |
+| Emulador | `FIREBASE_AUTH_EMULATOR_HOST` (configuración o variable del proceso) se rechaza en un entorno cloud |
+| Arranque | Hasta que C3 implemente el verificador de ID tokens, `create_app` se niega a iniciar la API con `AUTH_MODE=identity_platform` |
+| Cabecera de desarrollo | `X-Usuario-Uid` solo identifica en modo `dev`; en cualquier otro modo toda petición responde 401 |
+
+Entorno cloud significa `ENVIRONMENT=cloud` o la presencia de variables de
+Cloud Run. Los scripts (por ejemplo, `scripts.expirar_reservas`) no crean la
+API y no usan la cabecera de desarrollo, por lo que pueden cargar la
+configuración `identity_platform`.
+
 ## 9. Supuestos (pendientes de validación, PN-12)
 
 - Las tres sedes comparten catálogo y una única base de datos central

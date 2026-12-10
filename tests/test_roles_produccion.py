@@ -165,6 +165,10 @@ def test_los_servicios_funcionan_con_sus_roles(roles, settings, datos: Datos, fa
             assert r.status_code == 200, r.text
             assert c.post("/fabricantes", json={"nombre": "Con rol"}, headers=admin).status_code == 201
             assert c.post("/fabricantes", json={"nombre": "x"}, headers=centro).status_code == 403  # auditada
+            r = c.put(f"/sedes/{datos.centro}/umbrales/{datos.acetaminofen}", json={"cantidad_minima": 99},
+                      headers=admin)  # F4-5: umbral y reevaluación con el rol del servicio público
+            assert r.status_code == 200 and r.json()["alerta"] == "ABIERTA", r.text
+            assert len(c.get(f"/sedes/{datos.centro}/alertas", headers=centro).json()) == 1
             # Servicio privado con su rol.
             assert c.get("/administracion/empleados", headers=admin).status_code == 200
             r = c.post("/administracion/empleados", headers=admin, json={

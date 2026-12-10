@@ -579,6 +579,9 @@ Detalle en `docs/fase3-iam-despliegue.md`. Preparación documental y de código;
 | F4-4 | Alerta de vencimiento por existencia (sede, lote): abierta mientras haya unidades **físicas** (incluidas bloqueadas y reservadas) y `vencimiento − hoy ≤ ALERTA_VENCIMIENTO_DIAS` con el reloj de la BD (incluye lotes ya vencidos, PN-06); se cierra al quedar sin unidades o salir de la ventana | Implementado. **[POR CONFIRMAR]** que cuenten las unidades bloqueadas y reservadas y que los lotes vencidos sigan con alerta abierta |
 | F4-4 | `ALERTA_VENCIMIENTO_DIAS` obligatorio para evaluar vencimientos, sin valor por defecto (PN-03.P1 PENDIENTE) | Implementado |
 | F4-4 | Conciliación (`app/services/conciliacion.py`, `python -m scripts.conciliar_alertas`): recorre umbrales, existencias y alertas abiertas sin depender de eventos; una transacción por objeto; segura en paralelo. Sin frecuencia fija (PN-03.P2 PENDIENTE). Usa el rol `stockalert_consumidor` | Implementado |
+| F4-5 | `GET /sedes/{id}/alertas` (filtros `estado`, `tipo`, `limite`) y `GET /sedes/{id}/umbrales`: administrador y operadores de esa sede (misma regla que C1) | Implementado |
+| F4-5 | `PUT /sedes/{id}/umbrales/{presentacion}`: solo administrador, **provisional** mientras PN-02.P1 siga pendiente; reevalúa la alerta en la misma transacción y se audita (`UMBRAL_STOCK_MINIMO_FIJADO`) | Implementado |
+| F4-5 | Sin cierre manual de alertas (no hay regla aprobada) ni eliminación de umbrales (el rol de BD no tiene DELETE); sin correo (PN-10 pendiente) | Decisión de implementación |
 | Pendiente | Transporte Pub/Sub, endpoint o worker, seguridad del remitente (OIDC/IAM), tema de mensajes fallidos y retención de `evento_procesado`: PT-03. Cambios de catálogo (activar o desactivar una presentación) y de umbrales no emiten eventos: los cubrirá la conciliación (F4-4, PN-03.P2) | Pendiente |
 
 ## 9. Supuestos (pendientes de validación, PN-12)

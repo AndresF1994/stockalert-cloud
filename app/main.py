@@ -9,7 +9,7 @@ from sqlalchemy import text
 from app.api.deps import CABECERA_CSRF, COOKIE_SESION, METODOS_SEGUROS
 from app.api.manejadores import registrar_manejadores
 from app.api.cliente_admin import ClienteAdministracion, ClienteAdministracionCloudRun
-from app.api.routers import administracion, catalogo, disponibilidad, reservas, sedes, sesiones
+from app.api.routers import administracion, alertas, catalogo, disponibilidad, reservas, sedes, sesiones
 from app.core.config import AUTH_MODE_DEV, AUTH_MODE_IDENTITY_PLATFORM, Settings, es_entorno_cloud, get_settings
 from app.core.seguridad import VerificadorIdToken
 from app.db.session import crear_engine, crear_session_factory
@@ -208,6 +208,7 @@ def create_app(
     app.include_router(catalogo.router)
     app.include_router(disponibilidad.router)
     app.include_router(reservas.router)
+    app.include_router(alertas.router)
     if settings.auth_mode == AUTH_MODE_IDENTITY_PLATFORM:
         # C6: las sesiones de servidor solo existen con Identity Platform.
         app.include_router(sesiones.router)

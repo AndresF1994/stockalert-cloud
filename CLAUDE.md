@@ -344,6 +344,9 @@ Detalle en `docs/01-alcance.md` §8.8.
 - **Vencimientos y conciliación [fase 4 F4-4]**: `ALERTA_VENCIMIENTO_DIAS` no tiene
   valor por defecto (PN-03.P1 pendiente) ni la conciliación una frecuencia fija
   (PN-03.P2 pendiente); no asumir 30 días ni ejecución diaria.
+- **API de alertas y umbrales [fase 4 F4-5]**: lectura por sede con
+  `exigir_lectura_sede`; fijar umbrales solo administrador (provisional,
+  PN-02.P1). No añadir cierre manual de alertas sin una regla aprobada.
 - **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
   §8.9):
   - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las

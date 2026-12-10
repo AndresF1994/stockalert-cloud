@@ -244,3 +244,23 @@ def test_el_consumidor_funciona_con_su_rol(roles, factory, settings, reloj, dato
         motor.dispose()
     with factory() as s:
         assert s.execute(text("SELECT count(*) FROM alerta WHERE estado = 'ABIERTA'")).scalar_one() == 1
+
+
+def test_la_conciliacion_funciona_con_el_rol_del_consumidor(roles, factory, settings, reloj, datos: Datos):
+    from app.db.session import crear_session_factory
+    from app.models import StockMinimo
+    from app.services.conciliacion import conciliar_stock_minimo, conciliar_vencimientos
+
+    crear_existencia(factory, sede_id=datos.sur, presentacion_id=datos.ibuprofeno, fabricante_id=datos.fab_alfa,
+                     numero="CONC-1", vence=dias(reloj, 2), fisica=1)
+    with factory() as s, s.begin():
+        s.add(StockMinimo(sede_id=datos.sur, presentacion_id=datos.ibuprofeno, cantidad_minima=3))
+    motor = create_engine(roles.url)
+    fijar_rol(motor, "stockalert_consumidor")
+    try:
+        conciliador = crear_session_factory(motor)
+        r_stock = conciliar_stock_minimo(conciliador, settings.chain_timezone)
+        r_venc = conciliar_vencimientos(conciliador, settings.chain_timezone, 5)
+        assert (r_stock.abiertas, r_stock.errores, r_venc.abiertas, r_venc.errores) == (1, [], 1, [])
+    finally:
+        motor.dispose()

@@ -341,6 +341,9 @@ Detalle en `docs/01-alcance.md` §8.8.
 - **Stock mínimo [APROBADO 2026-12-10, fase 4 F4-1]** (`docs/01-alcance.md`
   §8.19): alerta abierta si disponible vendible ≤ mínimo; se cierra si es mayor
   o si se elimina el umbral. Nunca inventar umbrales.
+- **Vencimientos y conciliación [fase 4 F4-4]**: `ALERTA_VENCIMIENTO_DIAS` no tiene
+  valor por defecto (PN-03.P1 pendiente) ni la conciliación una frecuencia fija
+  (PN-03.P2 pendiente); no asumir 30 días ni ejecución diaria.
 - **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
   §8.9):
   - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las

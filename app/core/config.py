@@ -100,6 +100,10 @@ class Settings(BaseSettings):
     lock_timeout_ms: int = Field(default=5000, ge=100)
     reintentos_interbloqueo: int = Field(default=1, ge=0, le=3)
 
+    # PN-03.P1 (PENDIENTE): días de anticipación del aviso de vencimiento. Sin
+    # valor por defecto: la conciliación de vencimientos no se ejecuta sin él.
+    alerta_vencimiento_dias: int | None = Field(default=None, ge=0, le=3650)
+
     @field_validator("chain_timezone")
     @classmethod
     def _zona_valida(cls, valor: str) -> str:

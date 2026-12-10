@@ -576,6 +576,9 @@ Detalle en `docs/fase3-iam-despliegue.md`. Preparación documental y de código;
 | F4-3 | Idempotencia: el id del evento se registra en `evento_procesado` (migración `0005`) en la misma transacción que su efecto; duplicados y copias concurrentes no repiten nada; un fallo deshace también el registro y permite el reintento. Tipos no admitidos: `IGNORADO`. Mensajes mal formados: `EventoInvalido` (no reintentar) | Implementado |
 | F4-3 | El desbloqueo de un lote emite `LOTE_DESBLOQUEADO` (antes no dejaba evento, contra PN-03) | Implementado |
 | F4-3 | Rol de BD `stockalert_consumidor`: lee inventario y umbrales; solo escribe `alerta` y `evento_procesado` | Implementado |
+| F4-4 | Alerta de vencimiento por existencia (sede, lote): abierta mientras haya unidades **físicas** (incluidas bloqueadas y reservadas) y `vencimiento − hoy ≤ ALERTA_VENCIMIENTO_DIAS` con el reloj de la BD (incluye lotes ya vencidos, PN-06); se cierra al quedar sin unidades o salir de la ventana | Implementado. **[POR CONFIRMAR]** que cuenten las unidades bloqueadas y reservadas y que los lotes vencidos sigan con alerta abierta |
+| F4-4 | `ALERTA_VENCIMIENTO_DIAS` obligatorio para evaluar vencimientos, sin valor por defecto (PN-03.P1 PENDIENTE) | Implementado |
+| F4-4 | Conciliación (`app/services/conciliacion.py`, `python -m scripts.conciliar_alertas`): recorre umbrales, existencias y alertas abiertas sin depender de eventos; una transacción por objeto; segura en paralelo. Sin frecuencia fija (PN-03.P2 PENDIENTE). Usa el rol `stockalert_consumidor` | Implementado |
 | Pendiente | Transporte Pub/Sub, endpoint o worker, seguridad del remitente (OIDC/IAM), tema de mensajes fallidos y retención de `evento_procesado`: PT-03. Cambios de catálogo (activar o desactivar una presentación) y de umbrales no emiten eventos: los cubrirá la conciliación (F4-4, PN-03.P2) | Pendiente |
 
 ## 9. Supuestos (pendientes de validación, PN-12)

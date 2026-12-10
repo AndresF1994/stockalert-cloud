@@ -10,7 +10,8 @@ def test_carga_idempotente_con_casos_disponible_agotado_bloqueado_y_vencido(clie
     assert primera.creado and (primera.sedes, primera.lotes) == (3, 10)
     assert not segunda.creado
 
-    h = {"X-Usuario-Uid": "dev-op-centro"}
+    # Fase 3, C1: solo el administrador consulta el inventario detallado de las tres sedes.
+    h = {"X-Usuario-Uid": "dev-admin"}
     nombres = [s["nombre"] for s in client.get("/sedes", headers=h).json()]
     assert nombres == ["Droguería Centro", "Droguería Norte", "Droguería Sur"]
 

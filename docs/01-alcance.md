@@ -110,6 +110,8 @@ uno está en la sección 8.1):
   frío de PN-09.P1) están **aprobadas** (2026-12-08); ver la sección 8.7.
 - Las decisiones D1–D5 de la API de reservas (fase 2) están **aprobadas**
   (2026-12-09); ver la sección 8.8.
+- La política de lectura por sede de la fase 3 (cambio C1) está **aprobada**
+  (2026-12-10); ver la sección 8.9.
 - Los parámetros sin valor definido están en la sección 8.5, y las demás
   decisiones pendientes en la sección 8.3. Ninguna propuesta se implementa hasta
   que se apruebe.
@@ -396,6 +398,171 @@ Siguen **pendientes** y no se asumen:
 - La autenticación real (Identity Platform, fase 3); hoy se usa la cabecera de
   desarrollo `X-Usuario-Uid`.
 - Los puntos abiertos de §8.7 y los parámetros de §8.5.
+
+### 8.9 Lectura de información por sede, fase 3 (C1) [APROBADO 2026-12-10]
+
+Corrige el acceso de un operador a la información administrativa de otras
+sedes. Complementa PN-02 y no modifica PN-01 ni D1–D5.
+
+| Información | Administrador | Operador | Implementación |
+|---|---|---|---|
+| Disponibilidad comercial entre sedes (RF5): `GET /disponibilidad` | Todas las sedes | Las tres sedes | Sin cambios |
+| Inventario detallado por lote: `GET /sedes/{id}/inventario` | Todas las sedes | Solo su sede | `exigir_lectura_sede` en `consultas.inventario_sede` |
+| Movimientos: `GET /sedes/{id}/movimientos` | Todas las sedes | Solo su sede | `exigir_lectura_sede` en `inventario.listar_movimientos` |
+| Sugerencia FEFO: `GET /sedes/{id}/sugerencia-fefo` | Todas las sedes | Solo su sede | `exigir_lectura_sede` en `consultas.sugerencia_fefo` |
+
+- La regla se aplica en los servicios (también fuera de la capa HTTP).
+- La autorización se evalúa **antes** de comprobar que la sede exista: un
+  operador recibe 403 tanto para una sede ajena como para una inexistente; el
+  403 no incluye datos de la otra sede. El administrador recibe 404 si la sede
+  no existe.
+- Las consultas de reservas siguen las reglas D1 y D5 sin cambios.
+
+Puntos que C1 no define (pendientes, no se asumen):
+- Si los campos agregados por sede de `GET /disponibilidad`
+  (`cantidad_fisica`, `cantidad_reservada`, `unidades_vencidas`,
+  `unidades_bloqueadas`) forman parte de la disponibilidad comercial o deben
+  reservarse a la propia sede.
+- Si las `asignaciones` (lote y existencia de la sede de recogida) de una
+  reserva deben ocultarse al operador de la sede solicitante (D1).
+
+### 8.10 Configuración segura de la autenticación, fase 3 (C2)
+
+Desarrolla la decisión aprobada de que `AUTH_MODE=dev` solo existe en desarrollo
+local aislado y en pruebas, nunca en GCP. Implementación en `app/core/config.py`
+y `app/main.py`:
+
+| Regla | Comportamiento |
+|---|---|
+| Modos | `AUTH_MODE` admite `dev` e `identity_platform` |
+| `dev` | Solo con `ENVIRONMENT=local` o `test`. Se rechaza al cargar la configuración con `ENVIRONMENT=cloud` o si existe cualquier variable de Cloud Run: `K_SERVICE`, `K_REVISION`, `K_CONFIGURATION` (servicios) o `CLOUD_RUN_JOB`, `CLOUD_RUN_EXECUTION`, `CLOUD_RUN_TASK_INDEX`, `CLOUD_RUN_TASK_ATTEMPT`, `CLOUD_RUN_TASK_COUNT` (jobs), aunque esté vacía |
+| `identity_platform` | Exige `GCP_PROJECT_ID` con formato de ID de proyecto de GCP, sin valor por defecto. Los proyectos `demo-*` del emulador se rechazan en un entorno cloud |
+| Emulador | `FIREBASE_AUTH_EMULATOR_HOST` (configuración o variable del proceso) se rechaza en un entorno cloud |
+| Arranque | Sin un verificador de ID tokens inyectado (§8.11), `create_app` se niega a iniciar la API con `AUTH_MODE=identity_platform` |
+| Cabecera de desarrollo | `X-Usuario-Uid` solo identifica en modo `dev`; en cualquier otro modo toda petición responde 401 |
+
+Entorno cloud significa `ENVIRONMENT=cloud` o la presencia de variables de
+Cloud Run. Los scripts (por ejemplo, `scripts.expirar_reservas`) no crean la
+API y no usan la cabecera de desarrollo, por lo que pueden cargar la
+configuración `identity_platform`.
+
+### 8.11 Adaptador de autenticación Bearer, fase 3 (C3)
+
+Implementación en `app/core/seguridad.py`, `app/api/deps.py` y `app/main.py`.
+Detalle técnico y guía para C4: `docs/fase3-autenticacion.md`.
+
+| Regla | Comportamiento |
+|---|---|
+| Modo `dev` | Sin cambios: `X-Usuario-Uid` (solo local y pruebas, §8.10). No admite verificador |
+| Modo `identity_platform` | Un único `Authorization: Bearer <token>` → verificador → `usuario.activo`, rol y sede en PostgreSQL. `X-Usuario-Uid` se ignora siempre |
+| Rechazos | 401 con `WWW-Authenticate: Bearer` (sin credenciales), `Bearer error="invalid_request"` (malformado, vacío o duplicado) o `Bearer error="invalid_token"` (rechazado por el verificador, uid desconocido, inactivo o sin rol). Mensaje genérico, sin token ni uid |
+| Fallo interno del verificador | 503 `AUTENTICACION_NO_DISPONIBLE`, sin detalles; la excepción original se descarta |
+| Inyección | Solo explícita: `create_app(settings, verificador=...)`. Ninguna variable de entorno elige el verificador |
+| Simuladores | Solo en `tests/` (fuera de la imagen Docker), con `es_simulado = True`; `create_app` los rechaza salvo con `ENVIRONMENT=test` fuera de Cloud Run |
+| Arranque | Sin verificador, `identity_platform` no arranca. Hasta C4 no existe verificador real, por lo que ninguna instancia cloud puede iniciarse en este modo |
+| Limitación (C4) | `es_simulado = False` es una declaración, no una prueba criptográfica. Resuelta en C4 (§8.12): solo se acepta la clase real concreta |
+
+Autorización por rol y sede (PN-02, C1) y reglas de reservas (D1–D5) sin
+cambios: el actor resuelto es el mismo en ambos modos.
+
+### 8.12 Verificador real de Identity Platform, fase 3 (C4)
+
+Implementación en `app/core/identity_platform.py` y `app/main.py`; detalle en
+`docs/fase3-autenticacion.md`. **La aplicación aún no está lista para
+producción**: MFA (C5, §8.13), sesiones (C6, §8.14), auditoría (C7, §8.15) y administración de identidades (C9, §8.17) ya están implementados; faltan la verificación con Identity Platform real y el despliegue (C10, §8.18).
+
+| Regla | Comportamiento |
+|---|---|
+| Verificación | `firebase_admin.auth.verify_id_token()` (`firebase-admin` 7.8.0): firma RS256 con los certificados de Google, `kid`, `alg`, `aud`, `iss`, `sub`, `iat`, `exp`. Además `auth_time` presente y no futuro, y sin tenant. Tolerancia de reloj: 5 s |
+| Credenciales | Application Default Credentials y `GCP_PROJECT_ID` explícito; sin archivos de clave. Sin ADC o sin proyecto, la API no arranca |
+| Selección | En `identity_platform`, `create_app` construye el verificador real. Solo acepta inyectar esa clase exacta; los simuladores, solo con `ENVIRONMENT=test` fuera de Cloud Run; cualquier otro objeto se rechaza |
+| Emulador | `FIREBASE_AUTH_EMULATOR_HOST` se rechaza con el verificador real en cualquier entorno, al arrancar y en cada petición (con él, el SDK acepta tokens sin firma) |
+| Errores | Token inválido, vencido o de otro proyecto: 401. Certificados no disponibles u otro fallo del verificador: 503. Sin tokens ni mensajes del SDK en respuestas o registros |
+| Revocación | `check_revoked=False` (provisional, sin llamada remota por petición). Se comprueba `usuario.activo` en PostgreSQL en cada petición; la revocación efectiva llega con C6 |
+| Dependencias | `firebase-admin==7.8.0`; `httpx` de pruebas fijado en 0.28.1 por exigencia del SDK (aprobado 2026-12-10) |
+
+### 8.13 MFA TOTP obligatorio, fase 3 (C5)
+
+Desarrolla la decisión aprobada de MFA TOTP obligatorio para administradores y
+operadores. Implementación en `app/core/seguridad.py` (`exigir_mfa_totp`) y
+`app/api/deps.py`; detalle, incorporación de empleados y pendientes en
+`docs/fase3-autenticacion.md` §6.
+
+| Regla | Comportamiento |
+|---|---|
+| Alcance | Todos los endpoints protegidos (`obtener_actor`) en `AUTH_MODE=identity_platform`; todos los roles, sin excepciones |
+| Evidencia | Solo `firebase.sign_in_second_factor == "totp"` del ID token verificado; igualdad exacta, sin normalizar |
+| Orden | Token inválido o ausente → 401; token válido sin TOTP → 403 `MFA_REQUERIDO` **antes** de consultar PostgreSQL; después, usuario activo, rol y sede (sin cambios) |
+| Cliente | Encabezados, parámetros o cuerpos que declaren MFA se ignoran |
+| Sin cambios | Modo `dev` (sin MFA, solo local y pruebas), endpoints públicos, PN-02, C1 y D1–D5 |
+| Fuera del backend | Inscripción y desafío TOTP con Firebase JavaScript SDK (fase 5); FastAPI no genera ni verifica códigos TOTP |
+| Pendiente | Comprobar con Identity Platform real la renovación de tokens y el primer acceso tras la inscripción; procedimiento de recuperación de MFA (C9) |
+
+### 8.14 Sesiones de servidor revocables, fase 3 (C6)
+
+Desarrolla la decisión aprobada de sesiones independientes y revocables con
+inactividad máxima de 15 minutos. Detalle en `docs/fase3-autenticacion.md` §7.
+
+| Regla | Comportamiento |
+|---|---|
+| Creación | `POST /sesiones` con Bearer: ID token verificado (`check_revoked=True`), MFA TOTP y `auth_time` ≤ 5 minutos; usuario activo con rol |
+| Uso | Endpoints protegidos solo con la cookie de sesión; el Bearer no los autentica |
+| Vigencia | Inactividad ≤ 15 minutos (APROBADO) y duración máxima de 12 horas **[PROVISIONAL]**, con el reloj de PostgreSQL; sin renovación de sesiones vencidas |
+| Almacenamiento | Tabla `sesion` (migración `0002`); identificador y token CSRF solo como SHA-256; la BD exige `segundo_factor = 'totp'` |
+| Cookies | `__Host-`, `Secure`, `HttpOnly` (la de sesión), `SameSite=Strict` |
+| CSRF | `X-CSRF-Token` obligatorio en métodos no seguros (403 `CSRF_INVALIDO`) |
+| Revocación | Sesión actual, una sesión propia o todas; la de otros usuarios queda para C9 |
+| Sin cambios | Modo `dev`, PN-02, C1 y D1–D5 |
+
+### 8.15 Auditoría de seguridad, fase 3 (C7)
+
+Reutiliza `operacion_auditoria` (inmutable). Detalle en
+`docs/fase3-autenticacion.md` §8.
+
+| Regla | Comportamiento |
+|---|---|
+| Eventos | Creación, cierre y revocación de sesiones; rechazos de inicio de sesión con identidad verificada (MFA, autenticación no reciente, usuario no habilitado); CSRF rechazado; escrituras denegadas por autorización |
+| Secretos | Nunca tokens, cookies, CSRF, contraseñas ni secretos TOTP; `auditar` rechaza esas claves |
+| Fallos | Éxitos en la misma transacción (sin auditoría no hay operación); rechazos en transacción propia sin alterar la respuesta |
+| Fuera de alcance | Lecturas denegadas y retención (PN-11, PENDIENTE); consulta de la auditoría por API |
+
+### 8.16 Superficie pública y OpenAPI, fase 3 (C8)
+
+Detalle en `docs/fase3-autenticacion.md` §9.
+
+| Regla | Comportamiento |
+|---|---|
+| Rutas públicas | `GET /salud`, `GET /docs`, `GET /openapi.json` y `POST /sesiones` (exige Bearer); `/redoc` y `/docs/oauth2-redirect` desactivadas |
+| Rutas protegidas | Todas las demás dependen de `obtener_actor`; comprobado automáticamente sobre todo el documento OpenAPI |
+| OpenAPI | Esquemas Bearer, cookie de sesión y CSRF; 401 y 403 en toda ruta protegida; 503 en `POST /sesiones`; sin información sensible |
+| Pendiente | Decidir si `/docs` y `/openapi.json` siguen públicos en producción |
+
+### 8.17 Administración privada de identidades, fase 3 (C9)
+
+Detalle en `docs/fase3-autenticacion.md` §10.
+
+| Regla | Comportamiento |
+|---|---|
+| Arquitectura | Servicio Cloud Run privado (`app.admin.main:create_admin_app`), invocado solo por el servicio público con ID token de Google (`roles/run.invoker`, `X-Serverless-Authorization`) |
+| Autorización | El privado revalida la sesión C6, el CSRF y que el empleado sea administrador global activo; no confía en el servicio público |
+| Operaciones | Alta, cambio de rol y sede, activación, desactivación y recuperación de TOTP; con auditoría y revocación de sesiones |
+| Invariantes | Siempre un administrador activo; nadie se desactiva ni recupera su propio TOTP; sin correos ni MFA en PostgreSQL |
+| MFA | La recuperación nunca concede acceso sin TOTP; el SDK de Python no gestiona MFA: se usa la API REST de Identity Toolkit **[POR VERIFICAR]** |
+| Último administrador | Procedimiento manual de emergencia con dos personas, fuera de la aplicación |
+
+### 8.18 IAM, roles de base de datos y despliegue, fase 3 (C10)
+
+Detalle en `docs/fase3-iam-despliegue.md`. Preparación documental y de código;
+**ningún recurso de GCP creado**.
+
+| Regla | Comportamiento |
+|---|---|
+| Cuentas de servicio | Una por componente, sin claves JSON |
+| `firebaseauth.users.get` | `sa-api-publica` (revocación al crear sesiones) y `sa-admin-identidades` |
+| Gestión de cuentas | `users.create`, `users.update` y `users.delete` solo para `sa-admin-identidades` |
+| Servicio privado | `--no-allow-unauthenticated`; `roles/run.invoker` solo para `sa-api-publica` |
+| Base de datos | `scripts/sql/roles_produccion.sql`: sin DELETE, TRUNCATE ni DDL; auditoría solo SELECT e INSERT; probado ejecutando ambos servicios con esos roles |
+| Pendiente | Verificación en GCP real, ingress interno del servicio privado, retención de respaldos y auditoría (PN-11) |
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

@@ -52,7 +52,19 @@ Una funcionalidad **solo** se considera terminada cuando:
    pasaron**, en local y en CI cuando exista. Para operaciones de riesgo, esto
    incluye pruebas de concurrencia e idempotencia (sección 6).
 3. Superó una **revisión** (de código y de reglas de este archivo) aprobada por
-   una persona del equipo.
+   una persona del equipo **distinta de quien la implementó**. Es el requisito
+   general siempre que haya más de un integrante.
+   - **Excepción con un único mantenedor:** mientras el proyecto tenga un solo
+     integrante, la revisión independiente puede sustituirse por una
+     **autorrevisión humana documentada en el PR**. Se exige todo lo siguiente:
+     - un comentario en el PR, identificado como autorrevisión del responsable
+       y no como aprobación independiente;
+     - pruebas locales ejecutadas y aprobadas, con su resultado;
+     - CI aprobado sobre el último commit;
+     - riesgos y verificaciones pendientes enumerados explícitamente.
+
+     La excepción no relaja el resto de criterios. Deja de aplicarse en cuanto
+     se incorpore otro integrante.
 4. No introduce secretos en el repositorio y actualiza la documentación
    afectada.
 
@@ -286,6 +298,55 @@ Detalle en `docs/01-alcance.md` §8.8.
     opciones.
   - Pendiente: quién puede bloquear o desbloquear lotes y quién administra el
     catálogo y los umbrales (`docs/01-alcance.md` §8.5, PN-02.P1).
+- **`AUTH_MODE=dev` solo en local y pruebas [APROBADO, fase 3 C2]**
+  (`docs/01-alcance.md` §8.10): se rechaza con `ENVIRONMENT=cloud` o con
+  variables de Cloud Run; `identity_platform` exige `GCP_PROJECT_ID`; sin
+  emulador en la nube; `X-Usuario-Uid` nunca sustituye al Bearer.
+- **Adaptador Bearer [fase 3 C3]** (`docs/01-alcance.md` §8.11 y
+  `docs/fase3-autenticacion.md`): en `identity_platform`, `Authorization:
+  Bearer` (desde C6, solo en `POST /sesiones`) → verificador inyectado explícitamente en `create_app` → usuario
+  activo con rol y sede en PostgreSQL. Los verificadores simulados viven en
+  `tests/` y solo se aceptan con `ENVIRONMENT=test` fuera de Cloud Run.
+- **Verificador real [fase 3 C4]** (`docs/01-alcance.md` §8.12):
+  `firebase_admin.auth.verify_id_token()` con ADC y `GCP_PROJECT_ID`; nunca un
+  verificador JWT propio ni tokens decodificados sin firma. Sin emulador con el
+  verificador real. Desde C6, `check_revoked=True` (solo al crear sesiones).
+- **MFA TOTP obligatorio [fase 3 C5]** (`docs/01-alcance.md` §8.13): en
+  `identity_platform`, todo endpoint protegido exige
+  `firebase.sign_in_second_factor == "totp"` en el token verificado (403
+  `MFA_REQUERIDO` si no), para todos los roles. Nunca confiar en declaraciones
+  del cliente ni generar o verificar códigos TOTP en el backend.
+- **Sesiones de servidor [fase 3 C6]** (`docs/01-alcance.md` §8.14): el Bearer
+  solo se acepta en `POST /sesiones` (ID token con TOTP y `auth_time` ≤ 5 min);
+  el resto de endpoints exige la cookie `__Host-` (Secure, HttpOnly,
+  SameSite=Strict) y `X-CSRF-Token` en métodos no seguros. Inactividad máxima de
+  15 minutos con el reloj de la BD, sin renovar sesiones vencidas; secretos solo
+  como SHA-256; revocación individual y total.
+- **Auditoría de seguridad [fase 3 C7]** (`docs/01-alcance.md` §8.15): sesiones,
+  rechazos de inicio de sesión verificados, CSRF y escrituras denegadas se
+  registran en `operacion_auditoria`. Nunca auditar tokens, cookies, CSRF,
+  contraseñas ni secretos TOTP (`auditar` rechaza esas claves).
+- **Superficie pública [fase 3 C8]** (`docs/01-alcance.md` §8.16): solo
+  `GET /salud`, `/docs`, `/openapi.json` y `POST /sesiones` son públicas; toda
+  ruta nueva debe depender de `obtener_actor` (las pruebas recorren el OpenAPI).
+- **Administración de identidades [fase 3 C9]** (`docs/01-alcance.md` §8.17):
+  solo en el servicio PRIVADO (`app/admin/`), que revalida sesión, CSRF y
+  administrador global. El servicio público nunca importa `app.admin` ni llama a
+  la gestión de cuentas de Identity Platform. Nunca crear un bypass de MFA ni
+  una recuperación automática del último administrador.
+- **IAM y base de datos [fase 3 C10]** (`docs/fase3-iam-despliegue.md`): una
+  cuenta de servicio por componente; la aplicación nunca es propietaria de las
+  tablas ni tiene DELETE, TRUNCATE o DDL (`scripts/sql/roles_produccion.sql`).
+  Al añadir una tabla, actualizar ese script (la prueba lo exige).
+- **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
+  §8.9):
+  - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las
+    tres sedes;
+  - el inventario detallado por lote, los movimientos y la sugerencia FEFO solo
+    los consultan el administrador (todas las sedes) y el operador de esa sede
+    (`exigir_lectura_sede`, aplicada en los servicios);
+  - la autorización precede a la comprobación de existencia de la sede: un
+    operador recibe 403 para una sede ajena o inexistente.
 
 ## 6. Pruebas
 

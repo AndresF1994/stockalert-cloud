@@ -42,7 +42,12 @@ from app.schemas.inventario import (
     MovimientoLeer,
     SalidaCrear,
 )
-from app.services.autorizacion import Actor, exigir_admin_provisional, exigir_operacion_en_sede
+from app.services.autorizacion import (
+    Actor,
+    exigir_admin_provisional,
+    exigir_lectura_sede,
+    exigir_operacion_en_sede,
+)
 from app.services.catalogo import (
     buscar_lote,
     exigir_presentacion_ajustable,
@@ -99,7 +104,8 @@ def movimiento_leer(session: Session, movimiento_id: int, reservas_canceladas: l
     )
 
 
-def listar_movimientos(session: Session, sede_id: int, limite: int = 50) -> list[MovimientoLeer]:
+def listar_movimientos(session: Session, actor: Actor, sede_id: int, limite: int = 50) -> list[MovimientoLeer]:
+    exigir_lectura_sede(actor, sede_id)  # antes de comprobar que la sede exista
     obtener_sede(session, sede_id)
     ids = session.execute(
         select(Movimiento.id)

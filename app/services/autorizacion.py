@@ -67,6 +67,19 @@ def exigir_operacion_en_sede(actor: Actor, sede_id: int) -> None:
     )
 
 
+def exigir_lectura_sede(actor: Actor, sede_id: int) -> None:
+    """Fase 3, C1 (APROBADO 2026-12-10): la información administrativa detallada
+    de una sede (inventario por lote, movimientos y sugerencia FEFO) la consultan
+    el administrador global y los operadores de ESA sede. Se evalúa antes de
+    comprobar que la sede exista, para no revelar a un operador qué sedes ajenas
+    existen. La disponibilidad comercial entre sedes (RF5) no usa esta regla."""
+    if actor.es_admin:
+        return
+    if actor.es_operador and actor.sede_id == sede_id:
+        return
+    raise PermisoDenegado("El usuario no está autorizado para consultar la información de esta sede.")
+
+
 def exigir_operador_de_sede(actor: Actor, sedes_permitidas: set[int], accion: str) -> None:
     """Reglas de reserva aprobadas (PN-01): la entrega y la cancelación las realiza
     un OPERADOR autorizado de la sede indicada por la regla. El detalle no

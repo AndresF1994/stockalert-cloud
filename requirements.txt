@@ -8,3 +8,6 @@ pydantic==2.14.4
 pydantic-settings==2.16.4
 # Base de datos de zonas horarias IANA (Windows no la incluye).
 tzdata==2026.6
+# Verificación de ID tokens de Identity Platform (fase 3, C4). Exige
+# httpx[http2]==0.28.1, por lo que requirements-dev.txt fija esa versión.
+firebase-admin==7.8.0

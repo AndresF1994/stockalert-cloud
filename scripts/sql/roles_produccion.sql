@@ -1,0 +1,52 @@
+-- StockAlert Cloud — roles PostgreSQL de mínimo privilegio (fase 3, C10).
+--
+-- Lo ejecuta el rol PROPIETARIO del esquema (el que aplica las migraciones de
+-- Alembic), después de `alembic upgrade head`. Es idempotente. No crea usuarios
+-- con contraseña: en Cloud SQL se recomienda la autenticación IAM de base de
+-- datos y conceder estos roles de grupo a los usuarios IAM de cada cuenta de
+-- servicio, p. ej.:
+--   GRANT stockalert_api   TO "sa-api-publica@PROYECTO.iam";
+--   GRANT stockalert_admin TO "sa-admin-identidades@PROYECTO.iam";
+--
+-- Ningún rol de la aplicación puede ejecutar DDL, DELETE, TRUNCATE, TRIGGER
+-- ni REFERENCES. Las tablas de trazabilidad (incluida operacion_auditoria)
+-- solo admiten SELECT e INSERT; el trigger de inmutabilidad es una segunda
+-- barrera. Probado en tests/test_roles_produccion.py.
+-- Al añadir una tabla, actualizar este script (la prueba lo exige).
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'stockalert_api') THEN
+        CREATE ROLE stockalert_api NOLOGIN NOINHERIT;
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'stockalert_admin') THEN
+        CREATE ROLE stockalert_admin NOLOGIN NOINHERIT;
+    END IF;
+END
+$$;
+
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO stockalert_api, stockalert_admin;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM stockalert_api, stockalert_admin;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM stockalert_api, stockalert_admin;
+
+-- ------------------------------------------------------------ servicio público
+-- Catálogos fijos, sedes e identidades: solo lectura.
+GRANT SELECT ON tipo_movimiento, motivo_ajuste, sede, usuario, asignacion_rol TO stockalert_api;
+-- Tablas con estado: lectura, alta y modificación (nunca borrado).
+GRANT SELECT, INSERT, UPDATE ON
+    fabricante, medicamento, presentacion, lote, existencia, stock_minimo, alerta,
+    reserva, reserva_asignacion, idempotencia, sesion
+TO stockalert_api;
+-- Trazabilidad y eventos: solo alta (append-only).
+GRANT SELECT, INSERT ON
+    movimiento, movimiento_detalle, bloqueo_existencia, reserva_historial,
+    operacion_auditoria, outbox_evento
+TO stockalert_api;
+
+-- ------------------------------------------------------------ servicio privado de administración
+-- Sin acceso a inventario, reservas ni catálogo.
+GRANT SELECT ON sede TO stockalert_admin;
+GRANT SELECT, INSERT, UPDATE ON usuario, asignacion_rol TO stockalert_admin;
+GRANT SELECT, UPDATE ON sesion TO stockalert_admin;  -- validar y revocar, nunca crear
+GRANT SELECT, INSERT ON operacion_auditoria TO stockalert_admin;

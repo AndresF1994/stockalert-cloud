@@ -71,10 +71,21 @@ bloqueados y vencidos, y usuarios de desarrollo `dev-admin`, `dev-op-centro`,
 ### API
 ```bash
 uvicorn app.main:create_app --factory --reload   # http://localhost:8000/docs
+# Servicio privado de administración de identidades (fase 3, C9; solo identity_platform):
+# uvicorn app.admin.main:create_admin_app --factory
+# IAM, roles de BD y despliegue: docs/fase3-iam-despliegue.md (scripts/sql/roles_produccion.sql)
 ```
-Autenticación de desarrollo (`AUTH_MODE=dev`, prohibida con
-`ENVIRONMENT=cloud`): cabecera `X-Usuario-Uid`. Las operaciones que modifican
-stock exigen `Idempotency-Key`.
+Autenticación de desarrollo (`AUTH_MODE=dev`): cabecera `X-Usuario-Uid`. Solo
+se admite con `ENVIRONMENT=local` o `test`; la configuración se rechaza con
+`ENVIRONMENT=cloud` o si hay variables de Cloud Run (`K_SERVICE`,
+`CLOUD_RUN_JOB`, …). `AUTH_MODE=identity_platform` exige `GCP_PROJECT_ID`,
+Application Default Credentials y un ID token verificado por `firebase-admin`,
+reciente y con segundo factor TOTP (si no, 403 `MFA_REQUERIDO`), que solo se
+envía como `Authorization: Bearer` a `POST /sesiones` para crear una sesión de
+servidor. El resto de endpoints usa la cookie de sesión (inactividad máxima de
+15 minutos) y `X-CSRF-Token` en escrituras (ver `docs/fase3-autenticacion.md`).
+Todavía no es apto para producción (fase 3 en curso). Las operaciones que
+modifican stock exigen `Idempotency-Key`.
 
 | Método | Ruta | Descripción |
 |---|---|---|

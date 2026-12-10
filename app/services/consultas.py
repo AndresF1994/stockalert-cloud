@@ -11,6 +11,7 @@ from app.schemas.inventario import (
     SugerenciaFefoLeer,
     SugerenciaLote,
 )
+from app.services.autorizacion import Actor, exigir_lectura_sede
 from app.services.catalogo import es_vendible, obtener_presentacion, obtener_sede
 from app.services.reloj import Reloj
 
@@ -29,6 +30,7 @@ def _estado(existencia: Existencia, lote: Lote, reloj: Reloj) -> str:
 
 def inventario_sede(
     session: Session,
+    actor: Actor,
     reloj: Reloj,
     sede_id: int,
     *,
@@ -36,7 +38,9 @@ def inventario_sede(
     incluir_agotados: bool = True,
 ) -> list[ExistenciaLeer]:
     """Consulta administrativa: incluye por defecto las existencias agotadas
-    (física 0) y las de presentaciones inactivas, con sus cantidades reales."""
+    (física 0) y las de presentaciones inactivas, con sus cantidades reales.
+    Solo el administrador o un operador de la propia sede (C1)."""
+    exigir_lectura_sede(actor, sede_id)  # antes de comprobar que la sede exista
     obtener_sede(session, sede_id)
     consulta = (
         select(Existencia, Lote, Presentacion, Medicamento)
@@ -130,9 +134,11 @@ def disponibilidad(session: Session, reloj: Reloj, presentacion_id: int) -> Disp
 
 
 def sugerencia_fefo(
-    session: Session, reloj: Reloj, sede_id: int, presentacion_id: int, cantidad: int
+    session: Session, actor: Actor, reloj: Reloj, sede_id: int, presentacion_id: int, cantidad: int
 ) -> SugerenciaFefoLeer:
-    """PN-04: sugerencia FEFO para salidas manuales (no reserva ni bloquea nada)."""
+    """PN-04: sugerencia FEFO para salidas manuales (no reserva ni bloquea nada).
+    Solo el administrador o un operador de la propia sede (C1)."""
+    exigir_lectura_sede(actor, sede_id)  # antes de comprobar que la sede exista
     obtener_sede(session, sede_id)
     presentacion = obtener_presentacion(session, presentacion_id)
     filas = session.execute(

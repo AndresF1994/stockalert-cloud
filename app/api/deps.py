@@ -8,9 +8,12 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.config import Settings
+from app.core.config import AUTH_MODE_DEV, AUTH_MODE_IDENTITY_PLATFORM, Settings
+from app.core.seguridad import VerificadorIdToken
+from app.services import sesiones
 from app.services.autorizacion import Actor, resolver_actor
 from app.services.idempotencia import ejecutar_idempotente
+from app.services.registro import auditar_rechazo
 from app.services.reloj import Reloj, reloj_bd
 from app.services.transaccion import ejecutar_transaccion
 
@@ -36,17 +39,72 @@ def obtener_session(
         session.close()
 
 
-def obtener_actor(
-    factory: Annotated[sessionmaker[Session], Depends(obtener_session_factory)],
-    x_usuario_uid: Annotated[
-        str | None,
-        Header(alias="X-Usuario-Uid", description="Solo AUTH_MODE=dev: uid del usuario (fase 3: token de Identity Platform)."),
-    ] = None,
-) -> Actor:
+def obtener_verificador(request: Request) -> VerificadorIdToken | None:
+    """Verificador inyectado explícitamente en `create_app`; None si no hay."""
+    return getattr(request.app.state, "verificador_token", None)
+
+
+def _actor_dev(factory: sessionmaker[Session], uid: str | None) -> Actor:
+    """AUTH_MODE=dev (solo local y pruebas, C2): uid por X-Usuario-Uid."""
     # Sesión propia y breve: las escrituras abren su propia transacción y no
     # deben convivir con una segunda conexión retenida por la petición.
     with factory() as session:
-        return resolver_actor(session, x_usuario_uid)
+        return resolver_actor(session, uid)
+
+
+# Fase 3, C6: cookies de sesión. El prefijo __Host- obliga a Secure, Path=/ y
+# sin Domain (el navegador no la acepta de subdominios ni por HTTP).
+COOKIE_SESION = "__Host-stockalert-sesion"
+COOKIE_CSRF = "__Host-stockalert-csrf"
+CABECERA_CSRF = "X-CSRF-Token"
+METODOS_SEGUROS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def _actor_sesion(factory: sessionmaker[Session], request: Request) -> Actor:
+    """AUTH_MODE=identity_platform (C6): cookie de sesión de servidor → sesión
+    vigente (inactividad ≤ 15 min, no revocada) → CSRF en métodos no seguros →
+    usuario activo con rol y sede en PostgreSQL. La sesión solo se crea con un ID
+    token verificado, reciente y con MFA TOTP (POST /sesiones). Ni el Bearer ni
+    X-Usuario-Uid autentican aquí."""
+    exigir_csrf = request.method not in METODOS_SEGUROS
+    try:
+        with factory() as session, session.begin():
+            actor, sesion_id = sesiones.validar_sesion(
+                session,
+                request.cookies.get(COOKIE_SESION),
+                exigir_csrf=exigir_csrf,
+                csrf=request.headers.get(CABECERA_CSRF) if exigir_csrf else None,
+            )
+    except sesiones.CsrfInvalido as error:
+        # C7: sesión válida con CSRF ausente o erróneo (posible ataque). La
+        # validación ya se revirtió; la auditoría va en su propia transacción.
+        auditar_rechazo(factory, actor=None, usuario_id=error.usuario_id, operacion="CSRF_RECHAZADO",
+                        entidad="sesion", entidad_id=error.sesion_id,
+                        detalle={"metodo": request.method, "ruta": request.url.path[:200]})
+        raise
+    request.state.sesion_id = sesion_id
+    return actor
+
+
+def obtener_actor(
+    request: Request,
+    factory: Annotated[sessionmaker[Session], Depends(obtener_session_factory)],
+    settings: Annotated[Settings, Depends(obtener_settings)],
+    x_usuario_uid: Annotated[
+        str | None,
+        Header(alias="X-Usuario-Uid", description="Solo AUTH_MODE=dev: uid del usuario. Se ignora en "
+               "AUTH_MODE=identity_platform, que exige la cookie de sesión."),
+    ] = None,
+) -> Actor:
+    if settings.auth_mode == AUTH_MODE_DEV:
+        actor = _actor_dev(factory, x_usuario_uid)
+    elif settings.auth_mode == AUTH_MODE_IDENTITY_PLATFORM:
+        actor = _actor_sesion(factory, request)
+    else:
+        # Fallo cerrado ante cualquier otro valor.
+        raise sesiones.SesionInvalida()
+    request.state.actor = actor  # C7: para auditar rechazos de autorización
+    return actor
 
 
 def obtener_reloj(

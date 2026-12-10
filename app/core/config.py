@@ -5,6 +5,8 @@ defecto: deben configurarse explícitamente y no se consideran reglas aprobadas.
 """
 
 import os
+import re
+from collections.abc import Mapping
 from functools import lru_cache
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -12,10 +14,52 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+AUTH_MODE_DEV = "dev"
+AUTH_MODE_IDENTITY_PLATFORM = "identity_platform"
+
+# Variables que Cloud Run define en el contenedor (documentación oficial de
+# Cloud Run): servicios y funciones (K_*) y jobs (CLOUD_RUN_*). Si alguna está
+# presente, el proceso se trata como entorno de Google Cloud.
+VARIABLES_CLOUD_RUN = (
+    "K_SERVICE",
+    "K_REVISION",
+    "K_CONFIGURATION",
+    "CLOUD_RUN_JOB",
+    "CLOUD_RUN_EXECUTION",
+    "CLOUD_RUN_TASK_INDEX",
+    "CLOUD_RUN_TASK_ATTEMPT",
+    "CLOUD_RUN_TASK_COUNT",
+)
+
+# Variable que leen los SDK de Firebase/Identity Platform para usar el emulador.
+VARIABLE_EMULADOR_AUTH = "FIREBASE_AUTH_EMULATOR_HOST"
+
+# Formato de un ID de proyecto de GCP: 6-30 caracteres, minúsculas, dígitos y
+# guiones; empieza por letra y no termina en guion.
+_PATRON_PROYECTO_GCP = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
+# Prefijo reservado por Firebase para proyectos de demostración del emulador:
+# nunca corresponde a un proyecto real.
+PREFIJO_PROYECTO_DEMO = "demo-"
+
+
+def variables_cloud_run_presentes(entorno: Mapping[str, str] | None = None) -> list[str]:
+    entorno = os.environ if entorno is None else entorno
+    # Basta con que la variable exista (aunque esté vacía): criterio conservador.
+    return [nombre for nombre in VARIABLES_CLOUD_RUN if nombre in entorno]
+
+
+# URL de un servicio de Cloud Run: https, host sin usuario/contraseña, sin ?/#.
+_PATRON_URL_SERVICIO = re.compile(r"^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$")
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        # Los errores de validación no repiten los valores recibidos: evita que
+        # DATABASE_URL (con su contraseña) llegue a los logs de arranque.
+        hide_input_in_errors=True,
     )
 
     # Conexión SQLAlchemy, p. ej. postgresql+psycopg://usuario:clave@host:5432/bd
@@ -27,9 +71,27 @@ class Settings(BaseSettings):
     # Entorno de ejecución. En "cloud" no se permite la autenticación de desarrollo.
     environment: Literal["local", "test", "cloud"] = "local"
 
-    # Autenticación. "dev": cabecera X-Usuario-Uid resuelta contra la tabla
-    # usuario. La integración con Identity Platform corresponde a la fase 3.
-    auth_mode: Literal["dev"] = "dev"
+    # Autenticación.
+    # - "dev": cabecera X-Usuario-Uid resuelta contra la tabla usuario. Solo con
+    #   ENVIRONMENT=local o test y nunca dentro de Cloud Run.
+    # - "identity_platform": Authorization: Bearer con ID token de Identity
+    #   Platform, verificado por firebase-admin (app/core/identity_platform.py,
+    #   C4). Requiere GCP_PROJECT_ID y Application Default Credentials.
+    auth_mode: Literal["dev", "identity_platform"] = AUTH_MODE_DEV
+
+    # ID del proyecto de GCP cuyo Identity Platform emite los tokens (audiencia
+    # esperada). Obligatorio con AUTH_MODE=identity_platform; sin valor por defecto.
+    gcp_project_id: str | None = None
+
+    # Emulador de Firebase Authentication (host:puerto). Solo desarrollo local o
+    # pruebas; prohibido en la nube. También se comprueba la variable del proceso.
+    firebase_auth_emulator_host: str | None = None
+
+    # Fase 3, C9: servicio privado de administración de identidades (Cloud Run
+    # con IAM). URL HTTPS del servicio y audiencia del ID token de Google
+    # (por defecto, la propia URL). Solo los usa el servicio público.
+    admin_service_url: str | None = None
+    admin_service_audience: str | None = None
 
     # PN-01 (APROBADO): vigencia de la reserva = 24 horas desde su creación.
     reserva_vigencia_horas: int = Field(default=24, ge=1)
@@ -47,17 +109,69 @@ class Settings(BaseSettings):
             raise ValueError(f"Zona horaria IANA no válida: {valor!r}") from exc
         return valor
 
+    @field_validator("gcp_project_id", "firebase_auth_emulator_host", "admin_service_url",
+                     "admin_service_audience", mode="before")
+    @classmethod
+    def _vacio_es_none(cls, valor: object) -> object:
+        if isinstance(valor, str):
+            valor = valor.strip()
+            return valor or None
+        return valor
+
     @model_validator(mode="after")
-    def _sin_auth_dev_en_nube(self) -> "Settings":
-        # Cloud Run define K_SERVICE en todos los contenedores: se usa como
-        # salvaguarda por si ENVIRONMENT no se configuró en el despliegue.
-        en_nube = self.environment == "cloud" or bool(os.environ.get("K_SERVICE"))
-        if en_nube and self.auth_mode == "dev":
+    def _configuracion_segura(self) -> "Settings":
+        # Las variables de Cloud Run son una salvaguarda por si ENVIRONMENT no
+        # se configuró en el despliegue.
+        senales = variables_cloud_run_presentes()
+        en_nube = self.environment == "cloud" or bool(senales)
+        origen = f"ENVIRONMENT={self.environment}" + (f", Cloud Run ({', '.join(senales)})" if senales else "")
+
+        # 1) La autenticación de desarrollo solo con ENVIRONMENT=local o test,
+        #    y nunca dentro de Cloud Run.
+        if self.auth_mode == AUTH_MODE_DEV and en_nube:
             raise ValueError(
-                "AUTH_MODE=dev no está permitido con ENVIRONMENT=cloud; "
-                "la autenticación con Identity Platform es de la fase 3."
+                f"AUTH_MODE=dev no está permitido en este entorno ({origen}); "
+                "solo se admite con ENVIRONMENT=local o test fuera de Cloud Run."
             )
+
+        # 2) Nunca el emulador de Authentication en la nube.
+        if en_nube and (self.firebase_auth_emulator_host or os.environ.get(VARIABLE_EMULADOR_AUTH)):
+            raise ValueError(
+                f"{VARIABLE_EMULADOR_AUTH} no está permitido en un entorno cloud ({origen})."
+            )
+
+        # 3) Identity Platform exige un ID de proyecto real y bien formado.
+        if self.auth_mode == AUTH_MODE_IDENTITY_PLATFORM:
+            proyecto = self.gcp_project_id
+            if not proyecto:
+                raise ValueError("AUTH_MODE=identity_platform requiere GCP_PROJECT_ID.")
+            if not _PATRON_PROYECTO_GCP.fullmatch(proyecto):
+                raise ValueError(f"GCP_PROJECT_ID no tiene el formato de un ID de proyecto de GCP: {proyecto!r}.")
+            if en_nube and proyecto.startswith(PREFIJO_PROYECTO_DEMO):
+                raise ValueError(
+                    f"GCP_PROJECT_ID {proyecto!r} es un proyecto de demostración del emulador "
+                    f"(prefijo '{PREFIJO_PROYECTO_DEMO}'); no se admite en un entorno cloud."
+                )
+
+        # 4) C9: el servicio administrativo solo por HTTPS, sin credenciales ni
+        #    parámetros en la URL, y solo con Identity Platform.
+        for nombre in ("admin_service_url", "admin_service_audience"):
+            valor = getattr(self, nombre)
+            if valor is not None and not _PATRON_URL_SERVICIO.fullmatch(valor):
+                raise ValueError(f"{nombre.upper()} debe ser una URL https:// sin credenciales, consulta ni fragmento.")
+        if self.admin_service_url and self.auth_mode != AUTH_MODE_IDENTITY_PLATFORM:
+            raise ValueError("ADMIN_SERVICE_URL requiere AUTH_MODE=identity_platform.")
         return self
+
+    @property
+    def audiencia_servicio_admin(self) -> str | None:
+        return self.admin_service_audience or self.admin_service_url
+
+
+def es_entorno_cloud(settings: Settings) -> bool:
+    """ENVIRONMENT=cloud o cualquier variable de Cloud Run presente (mismo
+    criterio que la validación de Settings)."""
+    return settings.environment == "cloud" or bool(variables_cloud_run_presentes())
 
 
 @lru_cache

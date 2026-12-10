@@ -63,10 +63,11 @@ def bearer(token: str) -> dict[str, str]:
 @pytest.fixture
 def verificador(datos: Datos) -> VerificadorSimulado:
     return VerificadorSimulado({
-        T_ADMIN: IdentidadVerificada(uid=datos.admin.uid),
-        T_OP_CENTRO: IdentidadVerificada(uid=datos.op_centro.uid),
-        T_OP_NORTE: IdentidadVerificada(uid=datos.op_norte.uid),
-        T_DESCONOCIDO: IdentidadVerificada(uid="uid-que-no-existe-en-postgresql"),
+        # C5: identidades con MFA TOTP completado; la política MFA se prueba en test_mfa_totp.py.
+        T_ADMIN: IdentidadVerificada(uid=datos.admin.uid, segundo_factor="totp"),
+        T_OP_CENTRO: IdentidadVerificada(uid=datos.op_centro.uid, segundo_factor="totp"),
+        T_OP_NORTE: IdentidadVerificada(uid=datos.op_norte.uid, segundo_factor="totp"),
+        T_DESCONOCIDO: IdentidadVerificada(uid="uid-que-no-existe-en-postgresql", segundo_factor="totp"),
     })
 
 
@@ -107,7 +108,7 @@ def test_bearer_valido_en_escrituras_con_permisos_por_sede(cliente_ip, datos: Da
     assert propia.status_code == 201, propia.text
     ajena = cliente_ip.post(f"/sedes/{datos.norte}/entradas", json=cuerpo,
                             headers={**bearer(T_OP_CENTRO), "Idempotency-Key": uuid.uuid4().hex})
-    assert ajena.status_code == 403
+    assert ajena.status_code == 403 and ajena.json()["codigo"] == "PERMISO_DENEGADO", ajena.text
 
 
 def test_reglas_de_reserva_se_mantienen_con_bearer(cliente_ip, datos: Datos):
@@ -115,7 +116,8 @@ def test_reglas_de_reserva_se_mantienen_con_bearer(cliente_ip, datos: Datos):
     r = cliente_ip.post("/reservas", json={"sede_recogida_id": datos.norte, "presentacion_id": datos.acetaminofen,
                                            "cantidad": 1},
                         headers={**bearer(T_ADMIN), "Idempotency-Key": uuid.uuid4().hex})
-    assert r.status_code == 403, r.text
+    # Debe ser el 403 de la regla D2, no un rechazo de autenticación o de MFA.
+    assert r.status_code == 403 and r.json()["codigo"] == "PERMISO_DENEGADO", r.text
 
 
 def test_esquema_bearer_sin_distinguir_mayusculas(cliente_ip):
@@ -183,7 +185,8 @@ def test_usuario_sin_rol_responde_401(settings, engine, factory, datos: Datos):
     with factory() as session, session.begin():
         session.add(Usuario(uid_externo="t-sin-rol", nombre_visible="Sin rol"))
     app = create_app(settings_ip(settings),
-                     verificador=VerificadorSimulado({"tok.sin.rol": IdentidadVerificada(uid="t-sin-rol")}))
+                     verificador=VerificadorSimulado({"tok.sin.rol": IdentidadVerificada(uid="t-sin-rol",
+                                                                                          segundo_factor="totp")}))
     with TestClient(app) as cliente:
         assert_401(cliente.get("/sedes", headers=bearer("tok.sin.rol")))
     app.state.engine.dispose()
@@ -202,7 +205,7 @@ def test_x_usuario_uid_junto_a_bearer_se_ignora(cliente_ip, datos: Datos):
     cabeceras = {**bearer(T_OP_CENTRO), "X-Usuario-Uid": datos.admin.uid}
     assert cliente_ip.get(f"/sedes/{datos.centro}/inventario", headers=cabeceras).status_code == 200
     r = cliente_ip.get(f"/sedes/{datos.norte}/inventario", headers=cabeceras)
-    assert r.status_code == 403
+    assert r.status_code == 403 and r.json()["codigo"] == "PERMISO_DENEGADO", r.text
 
 
 def test_x_usuario_uid_con_token_rechazado_no_autentica(cliente_ip, datos: Datos):
@@ -219,7 +222,7 @@ def test_ningun_token_en_respuestas_ni_registros(settings, engine, datos: Datos,
         (VerificadorSimulado({}), 401),                 # rechazado
         (VerificadorQueRechazaConToken(), 401),         # rechazo cuyo mensaje contiene el token
         (VerificadorConFalloInterno(), 503),            # excepción inesperada con el token
-        (VerificadorSimulado({secreto: IdentidadVerificada(uid="uid-inexistente")}), 401),
+        (VerificadorSimulado({secreto: IdentidadVerificada(uid="uid-inexistente", segundo_factor="totp")}), 401),
     ]
     for verificador, esperado in casos:
         app = create_app(settings_ip(settings), verificador=verificador)

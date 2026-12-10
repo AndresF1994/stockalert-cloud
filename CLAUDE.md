@@ -299,7 +299,12 @@ Detalle en `docs/01-alcance.md` §8.8.
   `firebase_admin.auth.verify_id_token()` con ADC y `GCP_PROJECT_ID`; nunca un
   verificador JWT propio ni tokens decodificados sin firma. Sin emulador con el
   verificador real. `check_revoked=False` provisional hasta C6. Aún **no** apto
-  para producción (faltan MFA y sesiones).
+  para producción (faltan sesiones).
+- **MFA TOTP obligatorio [fase 3 C5]** (`docs/01-alcance.md` §8.13): en
+  `identity_platform`, todo endpoint protegido exige
+  `firebase.sign_in_second_factor == "totp"` en el token verificado (403
+  `MFA_REQUERIDO` si no), para todos los roles. Nunca confiar en declaraciones
+  del cliente ni generar o verificar códigos TOTP en el backend.
 - **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
   §8.9):
   - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las

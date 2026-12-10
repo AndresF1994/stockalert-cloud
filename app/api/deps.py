@@ -12,6 +12,7 @@ from app.core.config import AUTH_MODE_DEV, AUTH_MODE_IDENTITY_PLATFORM, Settings
 from app.core.seguridad import (
     CredencialesBearerInvalidas,
     VerificadorIdToken,
+    exigir_mfa_totp,
     extraer_token_bearer,
     verificar_token,
 )
@@ -59,10 +60,12 @@ def _actor_dev(factory: sessionmaker[Session], uid: str | None) -> Actor:
 def _actor_identity_platform(
     factory: sessionmaker[Session], verificador: VerificadorIdToken | None, request: Request
 ) -> Actor:
-    """AUTH_MODE=identity_platform: Authorization: Bearer → verificador →
-    usuario activo con rol y sede en PostgreSQL. X-Usuario-Uid no interviene."""
+    """AUTH_MODE=identity_platform: Authorization: Bearer → verificador → MFA
+    TOTP obligatorio (C5) → usuario activo con rol y sede en PostgreSQL.
+    X-Usuario-Uid no interviene."""
     token = extraer_token_bearer(request.headers.getlist("authorization"))
-    identidad = verificar_token(verificador, token)
+    identidad = verificar_token(verificador, token)  # 401 si el token no es válido
+    exigir_mfa_totp(identidad)  # 403 MFA_REQUERIDO, antes de tocar PostgreSQL
     with factory() as session:
         try:
             return resolver_actor(session, identidad.uid)

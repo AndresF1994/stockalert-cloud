@@ -77,9 +77,10 @@ se admite con `ENVIRONMENT=local` o `test`; la configuración se rechaza con
 `ENVIRONMENT=cloud` o si hay variables de Cloud Run (`K_SERVICE`,
 `CLOUD_RUN_JOB`, …). `AUTH_MODE=identity_platform` exige `GCP_PROJECT_ID`,
 Application Default Credentials y `Authorization: Bearer` con un ID token
-verificado por `firebase-admin` (ver `docs/fase3-autenticacion.md`). Todavía no
-es apto para producción: faltan MFA y sesiones (fase 3). Las operaciones que
-modifican stock exigen `Idempotency-Key`.
+verificado por `firebase-admin` que demuestre un inicio de sesión con segundo
+factor TOTP (si no, 403 `MFA_REQUERIDO`; ver `docs/fase3-autenticacion.md`).
+Todavía no es apto para producción: faltan las sesiones (fase 3). Las
+operaciones que modifican stock exigen `Idempotency-Key`.
 
 | Método | Ruta | Descripción |
 |---|---|---|

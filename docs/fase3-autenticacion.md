@@ -7,8 +7,9 @@ pruebas y no debe darse por cierto. Lo marcado **[VERIFICADO EN EL CÓDIGO]** se
 comprobó leyendo el código de `firebase-admin` 7.8.0 instalado y con pruebas
 locales.
 
-> **No está listo para producción.** Faltan MFA obligatorio (C5), sesiones
-> revocables con inactividad de 15 minutos (C6) y auditoría (C7).
+> **No está listo para producción.** Faltan sesiones revocables con
+> inactividad de 15 minutos (C6), auditoría (C7), el frontend de inscripción y
+> desafío TOTP (fase 5) y la verificación con Identity Platform real (§6.3).
 
 ## 1. Flujo de una petición (`AUTH_MODE=identity_platform`)
 
@@ -20,6 +21,7 @@ Authorization: Bearer <ID token>
           ├ sin FIREBASE_AUTH_EMULATOR_HOST (en cada petición)
           ├ firebase_admin.auth.verify_id_token(check_revoked=False, clock_skew_seconds=5)
           └ auth_time presente y no futuro; sin tenant
+  → exigir_mfa_totp             (app/core/seguridad.py)          sign_in_second_factor == "totp" (C5), si no 403
   → resolver_actor(uid)         (app/services/autorizacion.py)   usuario activo + rol + sede en PostgreSQL
   → Actor                       (mismas reglas PN-02, C1 y D1–D5 que en modo dev)
 ```
@@ -119,13 +121,83 @@ sesiones en el servidor (revocables, inactividad de 15 minutos).
   emulador al construir y tras el arranque, ausencia de ADC o proyecto, y la
   selección del verificador en `create_app`.
 
-## 6. Pendientes para C5 y C6
+## 6. MFA TOTP obligatorio (C5)
 
-- **C5 (MFA TOTP):** el verificador ya expone `firebase.sign_in_second_factor`
-  en `IdentidadVerificada.segundo_factor`, pero **no lo exige**. Confirmar el
-  valor exacto para TOTP (`"totp"`) y si Identity Platform lo incluye en todos
-  los tokens tras el segundo factor **[POR VERIFICAR]**.
+### 6.1 Política implementada
+
+- Aplica a **todos** los empleados en `AUTH_MODE=identity_platform`
+  (administradores y operadores de las tres sedes), sin excepciones por rol.
+- Orden en `obtener_actor` (`app/api/deps.py`):
+  1. Bearer → verificación criptográfica (C3/C4). Token ausente o inválido → **401**.
+  2. `exigir_mfa_totp` (`app/core/seguridad.py`). Sin evidencia de TOTP →
+     **403 `MFA_REQUERIDO`**. Todavía no se ha consultado PostgreSQL: el
+     resultado no revela si el `uid` existe, ni se llega a ninguna operación de
+     negocio.
+  3. Usuario activo con rol y sede en PostgreSQL (sin cambios) → 401 si no.
+  4. Autorización del endpoint (PN-02, C1, D1–D5, sin cambios).
+- Única evidencia admitida: `firebase.sign_in_second_factor` del ID token
+  verificado, con valor **exactamente** `"totp"` (identificador del factor TOTP
+  en el SDK de Firebase). Sin normalización: ausente, `null`, vacío, `"phone"`,
+  `"TOTP"`, con espacios, no textual o fuera del claim `firebase` → 403.
+- Ningún encabezado, parámetro ni cuerpo enviado por el cliente interviene.
+- Endpoints públicos sin cambios: `/salud`, `/docs`, `/openapi.json`.
+- `AUTH_MODE=dev` no aplica MFA (solo local y pruebas, C2).
+- FastAPI **no** genera ni verifica códigos TOTP ni guarda secretos TOTP: eso lo
+  hace Identity Platform.
+
+### 6.2 Proceso previsto de incorporación de empleados (no implementado)
+
+| Paso | Quién / dónde | Estado |
+|---|---|---|
+| 1. Crear la cuenta (correo y contraseña) en Identity Platform, sin registro público | Servicio privado de administración de identidades (C9) | Pendiente |
+| 2. Registrar `usuario` (uid) y su `asignacion_rol` (rol y sede) en PostgreSQL | Mismo servicio (C9), con autorización de administrador | Pendiente |
+| 3. Verificar el correo del empleado (la inscripción de TOTP lo exige) | Enlace de verificación de Identity Platform | Pendiente |
+| 4. Primer acceso: inicio de sesión con contraseña e **inscripción de TOTP** (código QR en la app autenticadora) | Frontend con Firebase JavaScript SDK (`TotpMultiFactorGenerator`) | Pendiente (fase 5) |
+| 5. Nuevo inicio de sesión resolviendo el desafío TOTP → ID token con `sign_in_second_factor = "totp"` | Frontend con Firebase JavaScript SDK | Pendiente (fase 5) |
+| 6. Acceso a la API | Backend (este cambio) | **Implementado** |
+
+Durante los pasos 1 a 5 el empleado puede tener un ID token válido de un solo
+factor, pero la API le responde 403 `MFA_REQUERIDO` en todos los endpoints
+protegidos: **no puede operar sobre inventarios antes de completar MFA**. El
+frontend deberá usar ese código para conducirlo a la inscripción o al desafío.
+
+### 6.3 Pendientes de verificación con Identity Platform real
+
+No se ha probado contra Identity Platform; deben confirmarse en una prueba de
+integración real antes de producción:
+
+- **[POR VERIFICAR] Renovación de ID tokens:** que el token renovado con el
+  refresh token (cada hora) conserve `sign_in_second_factor = "totp"`. Si no lo
+  conservara, el empleado recibiría 403 tras la renovación y tendría que volver
+  a iniciar sesión con TOTP (fallo seguro, pero con impacto de uso).
+- **[POR VERIFICAR] Token inmediatamente posterior a la inscripción:** si el
+  token de la sesión en la que se inscribe TOTP refleja ya el segundo factor o
+  si se requiere un nuevo inicio de sesión (con la política actual, sin el
+  claim el acceso se deniega).
+- **[POR VERIFICAR] Habilitación de TOTP** en el proyecto de Identity Platform
+  (configuración del proyecto) y formato exacto del claim en tokens reales.
+- **[POR VERIFICAR] Requisito de correo verificado** en el flujo concreto del
+  frontend para cuentas creadas por el administrador.
+
+### 6.4 Riesgos conocidos
+
+- **Recuperación de MFA:** un empleado que pierde su autenticador no puede
+  acceder. La baja del factor y su reinscripción deberán hacerse desde el
+  servicio de administración de identidades (C9), con autorización de
+  administrador y auditoría; el procedimiento no está diseñado
+  **[PENDIENTE]**. No existe código de recuperación propio.
+- **Administrador sin MFA:** también queda bloqueado; debe existir un
+  procedimiento de emergencia fuera de la aplicación (consola de GCP con IAM)
+  **[PENDIENTE de definir]**.
+- **Revocación:** sigue `check_revoked=False`; un token con TOTP vale hasta su
+  `exp`. Se resuelve en C6 (sesiones en el servidor).
+- **Fuerza del segundo factor:** la API confía en que Identity Platform solo
+  emite `"totp"` tras resolver el desafío; no se valida nada más del TOTP en el
+  backend (es el diseño previsto).
+
+## 7. Pendientes para C6 y siguientes
+
 - **C6 (sesiones):** el ID token no se puede acortar a 15 minutos
   **[POR VERIFICAR]**; se requiere una sesión en el servidor (migración nueva).
   `autenticado_en` (`auth_time`) permitirá exigir un inicio de sesión reciente.
-- Documentación del esquema Bearer en OpenAPI (C8).
+- Documentación del esquema Bearer y del 403 `MFA_REQUERIDO` en OpenAPI (C8).

@@ -18,7 +18,7 @@ from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Protocol, runtime_checkable
 
-from app.services.errores import ErrorDominio, NoAutenticado
+from app.services.errores import ErrorDominio, NoAutenticado, PermisoDenegado
 
 # RFC 6750 §2.1: credenciales "b64token". Se exige el esquema Bearer (sin
 # distinguir mayúsculas), un único espacio y un token no vacío.
@@ -27,6 +27,9 @@ _PATRON_BEARER = re.compile(r"^[Bb][Ee][Aa][Rr][Ee][Rr] ([A-Za-z0-9\-._~+/]+=*)$
 LONGITUD_MAXIMA_TOKEN = 8192
 # Igual que usuario.uid_externo (String(128)).
 LONGITUD_MAXIMA_UID = 128
+# Valor de firebase.sign_in_second_factor tras un inicio de sesión resuelto con
+# TOTP (identificador del SDK de Firebase: TotpMultiFactorGenerator.FACTOR_ID).
+SEGUNDO_FACTOR_TOTP = "totp"
 
 
 @dataclass(frozen=True)
@@ -85,6 +88,13 @@ class CredencialesBearerInvalidas(NoAutenticado):
         self.cabeceras = {"WWW-Authenticate": valor}
 
 
+class MfaRequerido(PermisoDenegado):
+    """403: la identidad está verificada, pero el token no demuestra un inicio de
+    sesión completado con segundo factor TOTP (C5). No incluye datos del token."""
+
+    codigo = "MFA_REQUERIDO"
+
+
 class VerificadorNoDisponible(ErrorDominio):
     """Fallo interno del verificador (no un rechazo del token). Se falla de
     forma cerrada con 503 y sin detalles."""
@@ -108,6 +118,23 @@ def extraer_token_bearer(valores_authorization: list[str]) -> str:
     if coincidencia is None:
         raise CredencialesBearerInvalidas("Token Bearer malformado.", error_rfc6750="invalid_request")
     return coincidencia.group(1)
+
+
+def exigir_mfa_totp(identidad: IdentidadVerificada) -> None:
+    """Fase 3, C5: MFA obligatorio para TODOS los empleados (administradores y
+    operadores), sin excepciones por rol.
+
+    La única evidencia admitida es `segundo_factor`, extraído del ID token ya
+    verificado criptográficamente. Se exige igualdad EXACTA con "totp": sin
+    normalizar mayúsculas ni espacios; ausente, nulo, vacío, "phone" o cualquier
+    otro valor se rechazan. Nada que envíe el cliente (encabezados, parámetros,
+    cuerpo) interviene en esta decisión.
+
+    Se aplica antes de consultar PostgreSQL: un token sin TOTP no llega a
+    resolver usuario, rol ni sede, ni a ninguna operación de negocio."""
+    factor = identidad.segundo_factor
+    if not (isinstance(factor, str) and factor == SEGUNDO_FACTOR_TOTP):
+        raise MfaRequerido("Se requiere iniciar sesión con el segundo factor TOTP.")
 
 
 def verificar_token(verificador: VerificadorIdToken | None, token: str) -> IdentidadVerificada:

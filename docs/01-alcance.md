@@ -469,7 +469,7 @@ cambios: el actor resuelto es el mismo en ambos modos.
 
 Implementación en `app/core/identity_platform.py` y `app/main.py`; detalle en
 `docs/fase3-autenticacion.md`. **La aplicación aún no está lista para
-producción**: faltan MFA (C5) y sesiones (C6).
+producción**: faltaban MFA (C5, §8.13) y faltan las sesiones (C6).
 
 | Regla | Comportamiento |
 |---|---|
@@ -480,6 +480,23 @@ producción**: faltan MFA (C5) y sesiones (C6).
 | Errores | Token inválido, vencido o de otro proyecto: 401. Certificados no disponibles u otro fallo del verificador: 503. Sin tokens ni mensajes del SDK en respuestas o registros |
 | Revocación | `check_revoked=False` (provisional, sin llamada remota por petición). Se comprueba `usuario.activo` en PostgreSQL en cada petición; la revocación efectiva llega con C6 |
 | Dependencias | `firebase-admin==7.8.0`; `httpx` de pruebas fijado en 0.28.1 por exigencia del SDK (aprobado 2026-12-10) |
+
+### 8.13 MFA TOTP obligatorio, fase 3 (C5)
+
+Desarrolla la decisión aprobada de MFA TOTP obligatorio para administradores y
+operadores. Implementación en `app/core/seguridad.py` (`exigir_mfa_totp`) y
+`app/api/deps.py`; detalle, incorporación de empleados y pendientes en
+`docs/fase3-autenticacion.md` §6.
+
+| Regla | Comportamiento |
+|---|---|
+| Alcance | Todos los endpoints protegidos (`obtener_actor`) en `AUTH_MODE=identity_platform`; todos los roles, sin excepciones |
+| Evidencia | Solo `firebase.sign_in_second_factor == "totp"` del ID token verificado; igualdad exacta, sin normalizar |
+| Orden | Token inválido o ausente → 401; token válido sin TOTP → 403 `MFA_REQUERIDO` **antes** de consultar PostgreSQL; después, usuario activo, rol y sede (sin cambios) |
+| Cliente | Encabezados, parámetros o cuerpos que declaren MFA se ignoran |
+| Sin cambios | Modo `dev` (sin MFA, solo local y pruebas), endpoints públicos, PN-02, C1 y D1–D5 |
+| Fuera del backend | Inscripción y desafío TOTP con Firebase JavaScript SDK (fase 5); FastAPI no genera ni verifica códigos TOTP |
+| Pendiente | Comprobar con Identity Platform real la renovación de tokens y el primer acceso tras la inscripción; procedimiento de recuperación de MFA (C9) |
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

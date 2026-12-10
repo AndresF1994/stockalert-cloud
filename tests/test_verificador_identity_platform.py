@@ -125,7 +125,9 @@ def verificador(certificados):
 def emitir(claves, *, clave: str = "buena", kid: str | None = KID, alg: str = "RS256", **claims) -> str:
     ahora = int(time.time())
     base = {"iss": EMISOR, "aud": PROYECTO, "sub": "uid-prueba", "iat": ahora - 10, "exp": ahora + 3600,
-            "auth_time": ahora - 20, "firebase": {"sign_in_provider": "password"}}
+            # C5: por defecto, un inicio de sesión completado con TOTP.
+            "auth_time": ahora - 20,
+            "firebase": {"sign_in_provider": "password", "sign_in_second_factor": "totp"}}
     for nombre, valor in claims.items():
         if valor is _OMITIR:
             base.pop(nombre, None)
@@ -376,7 +378,8 @@ def test_api_con_verificador_real_resuelve_rol_y_sede(cliente_real, claves, dato
     admin, op = emitir(claves, sub=datos.admin.uid), emitir(claves, sub=datos.op_centro.uid)
     assert cliente_real.get("/sedes", headers=bearer(admin)).status_code == 200
     assert cliente_real.get(f"/sedes/{datos.centro}/inventario", headers=bearer(op)).status_code == 200
-    assert cliente_real.get(f"/sedes/{datos.norte}/inventario", headers=bearer(op)).status_code == 403
+    r = cliente_real.get(f"/sedes/{datos.norte}/inventario", headers=bearer(op))
+    assert r.status_code == 403 and r.json()["codigo"] == "PERMISO_DENEGADO", r.text
     assert cliente_real.get(f"/sedes/{datos.norte}/inventario", headers=bearer(admin)).status_code == 200
 
 
@@ -404,7 +407,8 @@ def test_api_x_usuario_uid_no_sirve_con_el_verificador_real(cliente_real, claves
     op = emitir(claves, sub=datos.op_centro.uid)
     r = cliente_real.get(f"/sedes/{datos.norte}/inventario",
                          headers={**bearer(op), "X-Usuario-Uid": datos.admin.uid})
-    assert r.status_code == 403  # manda el token del operador, no la cabecera
+    # Manda el token del operador, no la cabecera.
+    assert r.status_code == 403 and r.json()["codigo"] == "PERMISO_DENEGADO", r.text
 
 
 def test_api_fallo_de_certificados_503(cliente_real, claves, certificados, datos: Datos):

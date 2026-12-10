@@ -201,6 +201,18 @@ def revocar_sesion(session: Session, actor: Actor, sesion_id: int, *, motivo: st
             entidad="sesion", entidad_id=sesion_id, sede_id=actor.sede_id, detalle={"motivo": motivo})
 
 
+def revocar_sesiones_de_usuario(session: Session, usuario_id: int) -> int:
+    """C9: revocación ADMINISTRATIVA (cambio de rol, desactivación,
+    recuperación de TOTP). La audita la operación que la provoca."""
+    resultado = session.execute(
+        update(Sesion)
+        .where(Sesion.usuario_id == usuario_id, Sesion.revocada_en.is_(None))
+        .values(revocada_en=func.clock_timestamp(), motivo_revocacion="ADMINISTRATIVA")
+        .execution_options(synchronize_session=False)
+    )
+    return int(resultado.rowcount)  # type: ignore[attr-defined]
+
+
 def revocar_todas(session: Session, actor: Actor) -> int:
     resultado = session.execute(
         update(Sesion)

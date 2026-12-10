@@ -469,7 +469,7 @@ cambios: el actor resuelto es el mismo en ambos modos.
 
 Implementación en `app/core/identity_platform.py` y `app/main.py`; detalle en
 `docs/fase3-autenticacion.md`. **La aplicación aún no está lista para
-producción**: MFA (C5, §8.13) y sesiones (C6, §8.14) ya están implementados, con auditoría (C7, §8.15); falta la verificación con Identity Platform real.
+producción**: MFA (C5, §8.13), sesiones (C6, §8.14), auditoría (C7, §8.15) y administración de identidades (C9, §8.17) ya están implementados; faltan la verificación con Identity Platform real y el despliegue (C10, §8.18).
 
 | Regla | Comportamiento |
 |---|---|
@@ -536,6 +536,19 @@ Detalle en `docs/fase3-autenticacion.md` §9.
 | Rutas protegidas | Todas las demás dependen de `obtener_actor`; comprobado automáticamente sobre todo el documento OpenAPI |
 | OpenAPI | Esquemas Bearer, cookie de sesión y CSRF; 401 y 403 en toda ruta protegida; 503 en `POST /sesiones`; sin información sensible |
 | Pendiente | Decidir si `/docs` y `/openapi.json` siguen públicos en producción |
+
+### 8.17 Administración privada de identidades, fase 3 (C9)
+
+Detalle en `docs/fase3-autenticacion.md` §10.
+
+| Regla | Comportamiento |
+|---|---|
+| Arquitectura | Servicio Cloud Run privado (`app.admin.main:create_admin_app`), invocado solo por el servicio público con ID token de Google (`roles/run.invoker`, `X-Serverless-Authorization`) |
+| Autorización | El privado revalida la sesión C6, el CSRF y que el empleado sea administrador global activo; no confía en el servicio público |
+| Operaciones | Alta, cambio de rol y sede, activación, desactivación y recuperación de TOTP; con auditoría y revocación de sesiones |
+| Invariantes | Siempre un administrador activo; nadie se desactiva ni recupera su propio TOTP; sin correos ni MFA en PostgreSQL |
+| MFA | La recuperación nunca concede acceso sin TOTP; el SDK de Python no gestiona MFA: se usa la API REST de Identity Toolkit **[POR VERIFICAR]** |
+| Último administrador | Procedimiento manual de emergencia con dos personas, fuera de la aplicación |
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

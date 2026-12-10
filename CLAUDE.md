@@ -317,6 +317,11 @@ Detalle en `docs/01-alcance.md` §8.8.
 - **Superficie pública [fase 3 C8]** (`docs/01-alcance.md` §8.16): solo
   `GET /salud`, `/docs`, `/openapi.json` y `POST /sesiones` son públicas; toda
   ruta nueva debe depender de `obtener_actor` (las pruebas recorren el OpenAPI).
+- **Administración de identidades [fase 3 C9]** (`docs/01-alcance.md` §8.17):
+  solo en el servicio PRIVADO (`app/admin/`), que revalida sesión, CSRF y
+  administrador global. El servicio público nunca importa `app.admin` ni llama a
+  la gestión de cuentas de Identity Platform. Nunca crear un bypass de MFA ni
+  una recuperación automática del último administrador.
 - **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
   §8.9):
   - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las

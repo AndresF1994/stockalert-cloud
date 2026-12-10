@@ -2,19 +2,17 @@
 
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app.api.deps import CABECERA_CSRF, COOKIE_SESION, METODOS_SEGUROS
-from app.api.routers import catalogo, disponibilidad, reservas, sedes, sesiones
+from app.api.manejadores import registrar_manejadores
+from app.api.cliente_admin import ClienteAdministracion, ClienteAdministracionCloudRun
+from app.api.routers import administracion, catalogo, disponibilidad, reservas, sedes, sesiones
 from app.core.config import AUTH_MODE_DEV, AUTH_MODE_IDENTITY_PLATFORM, Settings, es_entorno_cloud, get_settings
-from app.core.seguridad import MfaRequerido, VerificadorIdToken
+from app.core.seguridad import VerificadorIdToken
 from app.db.session import crear_engine, crear_session_factory
-from app.services.errores import ErrorDominio, PermisoDenegado
-from app.services.registro import auditar_rechazo
-from app.services.sesiones import CsrfInvalido
 
 
 class AutenticacionNoDisponible(RuntimeError):
@@ -73,24 +71,6 @@ def exigir_autenticacion_operativa(
         "Solo se admite el verificador real (VerificadorIdentityPlatform) o, con ENVIRONMENT=test fuera "
         "de Cloud Run, un verificador simulado de pruebas."
     )
-
-
-def _auditar_denegacion(request: Request, error: ErrorDominio) -> None:
-    """C7: una escritura denegada por las reglas de autorización a un usuario
-    autenticado queda auditada (transacción propia; un fallo de auditoría no
-    altera la respuesta). Las lecturas denegadas no se auditan: la auditoría de
-    lecturas depende de PN-11 (PENDIENTE). MFA y CSRF tienen su propio evento."""
-    actor = getattr(request.state, "actor", None)
-    if (
-        actor is None
-        or request.method in METODOS_SEGUROS
-        or not isinstance(error, PermisoDenegado)
-        or isinstance(error, (MfaRequerido, CsrfInvalido))
-    ):
-        return
-    auditar_rechazo(request.app.state.session_factory, actor=actor, operacion="AUTORIZACION_DENEGADA",
-                    entidad="endpoint", sede_id=actor.sede_id,
-                    detalle={"metodo": request.method, "ruta": request.url.path[:200], "codigo": error.codigo})
 
 
 # C8: rutas públicas aprobadas (sin credenciales). Cualquier otra ruta de la
@@ -165,12 +145,42 @@ def _documentar_seguridad(app: FastAPI, settings: Settings) -> None:
     app.openapi = generar  # type: ignore[method-assign]
 
 
-def create_app(settings: Settings | None = None, *, verificador: VerificadorIdToken | None = None) -> FastAPI:
+def exigir_cliente_admin(settings: Settings, cliente: ClienteAdministracion | None) -> ClienteAdministracion | None:
+    """C9: cliente hacia el servicio privado de administración.
+
+    - dev: no hay administración de identidades (ni cliente).
+    - identity_platform: con ADMIN_SERVICE_URL se construye el cliente real
+      (Cloud Run + ID token de Google); sin ella, las rutas responden 503.
+      Un cliente simulado solo se acepta en pruebas aisladas."""
+    if settings.auth_mode == AUTH_MODE_DEV:
+        if cliente is not None:
+            raise AutenticacionNoDisponible("AUTH_MODE=dev no usa el servicio de administración.")
+        return None
+    if cliente is None:
+        if settings.admin_service_url:
+            return ClienteAdministracionCloudRun(settings.admin_service_url,
+                                                 settings.audiencia_servicio_admin or settings.admin_service_url)
+        return None
+    if type(cliente) is ClienteAdministracionCloudRun:
+        return cliente
+    if (isinstance(cliente, ClienteAdministracion) and cliente.es_simulado is True
+            and settings.environment == "test" and not es_entorno_cloud(settings)):
+        return cliente
+    raise AutenticacionNoDisponible("Cliente de administración no admitido fuera de pruebas aisladas.")
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    verificador: VerificadorIdToken | None = None,
+    cliente_admin: ClienteAdministracion | None = None,
+) -> FastAPI:
     """`verificador` es la ÚNICA vía de inyección del verificador de ID tokens:
     explícita, en código. Ninguna variable de entorno lo selecciona. Sin
     inyección, el modo identity_platform construye el verificador real."""
     settings = settings or get_settings()
     verificador = exigir_autenticacion_operativa(settings, verificador)
+    cliente_admin = exigir_cliente_admin(settings, cliente_admin)
     app = FastAPI(
         title="StockAlert Cloud",
         version="0.1.0",
@@ -184,13 +194,9 @@ def create_app(settings: Settings | None = None, *, verificador: VerificadorIdTo
     app.state.engine = engine
     app.state.session_factory = crear_session_factory(engine)
     app.state.verificador_token = verificador
+    app.state.cliente_admin = cliente_admin
 
-    @app.exception_handler(ErrorDominio)
-    def _error_dominio(request: Request, error: ErrorDominio) -> JSONResponse:
-        _auditar_denegacion(request, error)
-        # Los 401 de POST /sesiones (Bearer) añaden WWW-Authenticate (RFC 6750).
-        cabeceras = getattr(error, "cabeceras", None)
-        return JSONResponse(status_code=error.status_code, content=error.a_dict(), headers=cabeceras)
+    registrar_manejadores(app)
 
     @app.get("/salud", tags=["sistema"])
     def salud() -> dict[str, str]:
@@ -205,5 +211,7 @@ def create_app(settings: Settings | None = None, *, verificador: VerificadorIdTo
     if settings.auth_mode == AUTH_MODE_IDENTITY_PLATFORM:
         # C6: las sesiones de servidor solo existen con Identity Platform.
         app.include_router(sesiones.router)
+        # C9: intermediario hacia el servicio privado (nunca Identity Platform directo).
+        app.include_router(administracion.router)
     _documentar_seguridad(app, settings)
     return app

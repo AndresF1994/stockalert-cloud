@@ -48,6 +48,10 @@ def variables_cloud_run_presentes(entorno: Mapping[str, str] | None = None) -> l
     return [nombre for nombre in VARIABLES_CLOUD_RUN if nombre in entorno]
 
 
+# URL de un servicio de Cloud Run: https, host sin usuario/contraseña, sin ?/#.
+_PATRON_URL_SERVICIO = re.compile(r"^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -83,6 +87,12 @@ class Settings(BaseSettings):
     # pruebas; prohibido en la nube. También se comprueba la variable del proceso.
     firebase_auth_emulator_host: str | None = None
 
+    # Fase 3, C9: servicio privado de administración de identidades (Cloud Run
+    # con IAM). URL HTTPS del servicio y audiencia del ID token de Google
+    # (por defecto, la propia URL). Solo los usa el servicio público.
+    admin_service_url: str | None = None
+    admin_service_audience: str | None = None
+
     # PN-01 (APROBADO): vigencia de la reserva = 24 horas desde su creación.
     reserva_vigencia_horas: int = Field(default=24, ge=1)
 
@@ -99,7 +109,8 @@ class Settings(BaseSettings):
             raise ValueError(f"Zona horaria IANA no válida: {valor!r}") from exc
         return valor
 
-    @field_validator("gcp_project_id", "firebase_auth_emulator_host", mode="before")
+    @field_validator("gcp_project_id", "firebase_auth_emulator_host", "admin_service_url",
+                     "admin_service_audience", mode="before")
     @classmethod
     def _vacio_es_none(cls, valor: object) -> object:
         if isinstance(valor, str):
@@ -141,7 +152,20 @@ class Settings(BaseSettings):
                     f"GCP_PROJECT_ID {proyecto!r} es un proyecto de demostración del emulador "
                     f"(prefijo '{PREFIJO_PROYECTO_DEMO}'); no se admite en un entorno cloud."
                 )
+
+        # 4) C9: el servicio administrativo solo por HTTPS, sin credenciales ni
+        #    parámetros en la URL, y solo con Identity Platform.
+        for nombre in ("admin_service_url", "admin_service_audience"):
+            valor = getattr(self, nombre)
+            if valor is not None and not _PATRON_URL_SERVICIO.fullmatch(valor):
+                raise ValueError(f"{nombre.upper()} debe ser una URL https:// sin credenciales, consulta ni fragmento.")
+        if self.admin_service_url and self.auth_mode != AUTH_MODE_IDENTITY_PLATFORM:
+            raise ValueError("ADMIN_SERVICE_URL requiere AUTH_MODE=identity_platform.")
         return self
+
+    @property
+    def audiencia_servicio_admin(self) -> str | None:
+        return self.admin_service_audience or self.admin_service_url
 
 
 def es_entorno_cloud(settings: Settings) -> bool:

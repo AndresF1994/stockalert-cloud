@@ -1,7 +1,7 @@
 # Fase 3 — Autenticación con Identity Platform
 
 Documento técnico de la fase 3. Las decisiones aprobadas están en
-`docs/01-alcance.md` (§8.9 a §8.16) y en `CLAUDE.md` §5. Lo marcado como
+`docs/01-alcance.md` (§8.9 a §8.17) y en `CLAUDE.md` §5. Lo marcado como
 **[POR VERIFICAR]** no se ha comprobado contra la documentación oficial ni con
 pruebas y no debe darse por cierto. Lo marcado **[VERIFICADO EN EL CÓDIGO]** se
 comprobó leyendo el código de `firebase-admin` 7.8.0 instalado y con pruebas
@@ -338,6 +338,7 @@ Cloud SQL e IAM, pendiente). Retención de la auditoría: PN-11.
 | `GET /salud` | Pública |
 | `GET /docs`, `GET /openapi.json` | Públicas (documentación) |
 | `POST /sesiones` | Pública, exige Bearer (ID token con TOTP); solo `identity_platform` |
+| `/administracion/empleados…` (C9) | Protegidas (sesión, CSRF y administrador global); intermediario hacia el servicio privado |
 | Todas las demás (sedes, inventario, catálogo, lotes, disponibilidad, reservas, sesiones) | Protegidas por `obtener_actor`: cookie de sesión + CSRF en escrituras (`identity_platform`) o `X-Usuario-Uid` (`dev`) |
 
 Se desactivaron `/redoc` y `/docs/oauth2-redirect` (no se usan). Las pruebas
@@ -359,3 +360,101 @@ hace fallar esas pruebas. También se prueba una matriz de roles con sesión.
 
 **[PENDIENTE]** Si `/docs` y `/openapi.json` deben seguir públicos en
 producción: hoy se conservan por ser rutas ya aprobadas.
+
+## 10. Administración privada de identidades (C9)
+
+### 10.1 Arquitectura
+
+```
+Navegador ──cookie de sesión + X-CSRF-Token──▶ Servicio PÚBLICO (Cloud Run, app.main)
+                                                 │ 1. sesión C6 + CSRF + administrador global
+                                                 │ 2. ID token de Google (metadatos, audiencia = servicio privado)
+                                                 ▼   X-Serverless-Authorization: Bearer <ID token de Google>
+                                                     X-StockAlert-Sesion: <sesión>, X-CSRF-Token
+                                    Servicio PRIVADO (Cloud Run con IAM, app.admin.main)
+                                                 │ 0. Cloud Run: el invocador tiene roles/run.invoker (IAM)
+                                                 │ 3. revalida sesión, CSRF y administrador global ACTIVO
+                                                 ▼ 4. Identity Platform (firebase-admin) y PostgreSQL
+```
+
+- El navegador nunca habla con el servicio privado y nunca envía credenciales
+  privilegiadas: solo su sesión. El público no importa `app.admin` ni llama a
+  funciones de gestión de cuentas (probado).
+- El privado **no confía** en la identidad que declare el público: sin una
+  sesión C6 vigente de un administrador activo responde 401/403 aunque Cloud
+  Run haya admitido la invocación. Ignora cookies, `Authorization`,
+  `X-Usuario-Uid` y cualquier otra cabecera.
+- Cliente real (`ClienteAdministracionCloudRun`): ID token del servidor de
+  metadatos con la audiencia configurada, `X-Serverless-Authorization`, sin
+  redirecciones, rutas en lista blanca, tiempo de espera de 15 s; fallos y
+  respuestas no JSON de Cloud Run → 503 `ADMINISTRACION_NO_DISPONIBLE`.
+- **[POR VERIFICAR]** que Cloud Run valide `X-Serverless-Authorization` como se
+  documenta (y qué cabeceras entrega al contenedor) en un despliegue real.
+- Sin OpenAPI ni `/docs` en el servicio privado.
+
+### 10.2 Operaciones (privado: `/empleados`; público: `/administracion/empleados`)
+
+| Operación | Orden | Fallo parcial |
+|---|---|---|
+| Alta (`POST`) | Validación en BD → `auth.create_user` (sin contraseña, correo sin verificar) → alta en BD | Si falla la BD, `auth.delete_user` (compensación); si también falla: 503 `IDENTIDAD_NO_SINCRONIZADA` y auditoría `EMPLEADO_CREACION_INCONSISTENTE`. La cuenta sin fila en BD no obtiene sesión |
+| Rol y sede (`PUT …/rol`) | Solo BD; revoca las sesiones del empleado | — |
+| Desactivación | BD (inactivo + sesiones revocadas) → `update_user(disabled=True)` + `revoke_refresh_tokens` | 503 `IDENTIDAD_NO_SINCRONIZADA`, acceso ya bloqueado; reintento idempotente |
+| Activación | `update_user(disabled=False)` → BD | Si falla la BD, sigue sin acceso |
+| Recuperación de TOTP | BD (constancia + sesiones revocadas) → `revoke_refresh_tokens` → contraseña aleatoria desconocida → retirada de factores | 503 y auditoría `IDENTIDAD_SINCRONIZACION_PENDIENTE`; la cuenta sigue con su TOTP |
+
+Reglas: solo administrador global; nunca menos de un administrador activo
+(`ULTIMO_ADMINISTRADOR`, serializado con un bloqueo de aviso y probado con
+concurrencia); nadie se desactiva ni recupera su propio TOTP
+(`OPERACION_SOBRE_SI_MISMO`). PostgreSQL no guarda correos ni datos de MFA.
+Migración `0003`: motivo de revocación `ADMINISTRATIVA`.
+
+### 10.3 Firebase Admin SDK (comprobado en firebase-admin 7.8.0)
+
+- Existen y se usan: `auth.create_user`, `auth.update_user` (`disabled`,
+  `password`), `auth.delete_user`, `auth.revoke_refresh_tokens`.
+- **No existe** gestión de MFA en el SDK de Python (`update_user` no acepta
+  factores). La retirada del TOTP usa la API REST de Identity Toolkit
+  `projects.accounts.update` con `mfa.enrollments` vacío, autenticada con las
+  ADC. **[POR VERIFICAR]** con Identity Platform real.
+
+### 10.4 Recuperación controlada de TOTP (sin bypass de MFA)
+
+1. El empleado solicita la recuperación a **otro** administrador.
+2. Ese administrador verifica su identidad fuera de banda (presencial o
+   videollamada con documento) y registra el método y una referencia sin datos
+   personales (`RECUPERACION_TOTP_INICIADA`).
+3. El sistema revoca sesiones y tokens, sustituye la contraseña por un valor
+   aleatorio que nadie conoce y retira los factores (`…_COMPLETADA`).
+4. El empleado restablece la contraseña con el enlace que Identity Platform
+   envía a su correo (frontend, fase 5) e inscribe un TOTP nuevo. Hasta
+   entonces la API le responde 403 `MFA_REQUERIDO`: nunca hay acceso sin TOTP.
+
+### 10.5 Recuperación del último administrador (procedimiento manual)
+
+No existe ninguna vía automática ni anónima. Si no queda ningún administrador
+operativo (por ejemplo, el único perdió su TOTP):
+
+1. Lo autoriza por escrito la dirección de la cadena; actúan **dos personas**
+   (principio de cuatro ojos): una con rol de propietario del proyecto de GCP y
+   otra que verifica la identidad del administrador.
+2. Desde la consola de GCP / Identity Platform (no desde la aplicación), con
+   una cuenta humana con MFA, se retira el segundo factor o se crea una cuenta
+   nueva para el administrador, cuya identidad se verifica presencialmente.
+3. Si hace falta, un operador de base de datos con acceso de emergencia
+   (rol distinto del de la aplicación, acceso temporal registrado) crea o
+   reactiva la fila de `usuario` y `asignacion_rol` del administrador.
+4. Se revocan las sesiones del administrador afectado y se deja constancia en
+   un acta; los registros de Cloud Audit Logs de GCP documentan la intervención.
+5. El administrador inscribe un TOTP nuevo y crea al menos un **segundo
+   administrador** para evitar repetir el procedimiento.
+
+### 10.6 Riesgos
+
+- La API REST de MFA y la validación de `X-Serverless-Authorization` están sin
+  verificar en GCP real.
+- El alta deja la cuenta habilitada sin contraseña: el empleado la establece
+  con el restablecimiento por correo; el primer acceso y la inscripción de
+  TOTP dependen del frontend (fase 5).
+- Conciliación manual de cuentas huérfanas en Identity Platform
+  (`EMPLEADO_CREACION_INCONSISTENTE`); no hay tarea automática.
+- El ID token de Google se solicita en cada llamada (sin caché).

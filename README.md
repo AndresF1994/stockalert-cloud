@@ -71,6 +71,8 @@ bloqueados y vencidos, y usuarios de desarrollo `dev-admin`, `dev-op-centro`,
 ### API
 ```bash
 uvicorn app.main:create_app --factory --reload   # http://localhost:8000/docs
+# Servicio privado de administración de identidades (fase 3, C9; solo identity_platform):
+# uvicorn app.admin.main:create_admin_app --factory
 ```
 Autenticación de desarrollo (`AUTH_MODE=dev`): cabecera `X-Usuario-Uid`. Solo
 se admite con `ENVIRONMENT=local` o `test`; la configuración se rechaza con

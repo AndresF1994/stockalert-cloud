@@ -71,9 +71,15 @@ def auditar_rechazo(factory: sessionmaker[Session], **campos: Any) -> None:
     se revirtió. Si la auditoría falla, se registra en el log (sin detalles) y
     se responde igualmente el rechazo original: un fallo de auditoría nunca
     convierte un rechazo en un acceso."""
+    auditar_aparte(factory, resultado=RESULTADO_RECHAZO, **campos)
+
+
+def auditar_aparte(factory: sessionmaker[Session], **campos: Any) -> None:
+    """Evento en una transacción propia (p. ej. tras una llamada externa a
+    Identity Platform que no puede formar parte de la transacción)."""
     try:
         with factory() as session, session.begin():
-            auditar(session, resultado=RESULTADO_RECHAZO, **campos)
+            auditar(session, **campos)
     except DetalleSensible:
         raise
     except Exception as error:  # noqa: BLE001

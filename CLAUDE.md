@@ -286,6 +286,15 @@ Detalle en `docs/01-alcance.md` §8.8.
     opciones.
   - Pendiente: quién puede bloquear o desbloquear lotes y quién administra el
     catálogo y los umbrales (`docs/01-alcance.md` §8.5, PN-02.P1).
+- **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
+  §8.9):
+  - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las
+    tres sedes;
+  - el inventario detallado por lote, los movimientos y la sugerencia FEFO solo
+    los consultan el administrador (todas las sedes) y el operador de esa sede
+    (`exigir_lectura_sede`, aplicada en los servicios);
+  - la autorización precede a la comprobación de existencia de la sede: un
+    operador recibe 403 para una sede ajena o inexistente.
 
 ## 6. Pruebas
 

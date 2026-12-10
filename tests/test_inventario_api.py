@@ -50,8 +50,10 @@ def test_operador_no_puede_operar_en_otra_sede(client, datos: Datos, reloj):
     assert r.json()["codigo"] == "PERMISO_DENEGADO"
 
 
-def test_operador_consulta_otras_sedes_y_admin_opera_en_todas(client, datos: Datos, reloj):
-    assert client.get(f"/sedes/{datos.sur}/inventario", headers=cabeceras(datos.op_centro)).status_code == 200
+def test_operador_no_consulta_inventario_de_otra_sede_y_admin_opera_en_todas(client, datos: Datos, reloj):
+    # Fase 3, C1: el inventario detallado de otra sede ya no es visible para un operador.
+    r = client.get(f"/sedes/{datos.sur}/inventario", headers=cabeceras(datos.op_centro))
+    assert r.status_code == 403 and r.json()["codigo"] == "PERMISO_DENEGADO"
     r = entrada(client, datos.admin, datos.sur, datos.acetaminofen, datos.fab_alfa, "L1", dias(reloj, 90), 5)
     assert r.status_code == 201
 
@@ -288,8 +290,10 @@ def test_sugerencia_fefo_ordena_por_vencimiento_y_excluye_no_validos(client, fac
 def test_movimientos_por_sede(client, datos: Datos, reloj):
     entrada(client, datos.op_centro, datos.centro, datos.acetaminofen, datos.fab_alfa, "L1", dias(reloj, 90), 5)
     entrada(client, datos.op_norte, datos.norte, datos.acetaminofen, datos.fab_alfa, "L1", dias(reloj, 90), 5)
-    movimientos = client.get(f"/sedes/{datos.centro}/movimientos", headers=cabeceras(datos.op_sur)).json()
-    assert len(movimientos) == 1 and movimientos[0]["sede_id"] == datos.centro
+    # Fase 3, C1: los movimientos los consultan el operador de la sede y el administrador.
+    for actor in (datos.op_centro, datos.admin):
+        movimientos = client.get(f"/sedes/{datos.centro}/movimientos", headers=cabeceras(actor)).json()
+        assert len(movimientos) == 1 and movimientos[0]["sede_id"] == datos.centro
 
 
 def test_salud(client):

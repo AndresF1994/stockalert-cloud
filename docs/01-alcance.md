@@ -110,6 +110,8 @@ uno está en la sección 8.1):
   frío de PN-09.P1) están **aprobadas** (2026-12-08); ver la sección 8.7.
 - Las decisiones D1–D5 de la API de reservas (fase 2) están **aprobadas**
   (2026-12-09); ver la sección 8.8.
+- La política de lectura por sede de la fase 3 (cambio C1) está **aprobada**
+  (2026-12-10); ver la sección 8.9.
 - Los parámetros sin valor definido están en la sección 8.5, y las demás
   decisiones pendientes en la sección 8.3. Ninguna propuesta se implementa hasta
   que se apruebe.
@@ -396,6 +398,33 @@ Siguen **pendientes** y no se asumen:
 - La autenticación real (Identity Platform, fase 3); hoy se usa la cabecera de
   desarrollo `X-Usuario-Uid`.
 - Los puntos abiertos de §8.7 y los parámetros de §8.5.
+
+### 8.9 Lectura de información por sede, fase 3 (C1) [APROBADO 2026-12-10]
+
+Corrige el acceso de un operador a la información administrativa de otras
+sedes. Complementa PN-02 y no modifica PN-01 ni D1–D5.
+
+| Información | Administrador | Operador | Implementación |
+|---|---|---|---|
+| Disponibilidad comercial entre sedes (RF5): `GET /disponibilidad` | Todas las sedes | Las tres sedes | Sin cambios |
+| Inventario detallado por lote: `GET /sedes/{id}/inventario` | Todas las sedes | Solo su sede | `exigir_lectura_sede` en `consultas.inventario_sede` |
+| Movimientos: `GET /sedes/{id}/movimientos` | Todas las sedes | Solo su sede | `exigir_lectura_sede` en `inventario.listar_movimientos` |
+| Sugerencia FEFO: `GET /sedes/{id}/sugerencia-fefo` | Todas las sedes | Solo su sede | `exigir_lectura_sede` en `consultas.sugerencia_fefo` |
+
+- La regla se aplica en los servicios (también fuera de la capa HTTP).
+- La autorización se evalúa **antes** de comprobar que la sede exista: un
+  operador recibe 403 tanto para una sede ajena como para una inexistente; el
+  403 no incluye datos de la otra sede. El administrador recibe 404 si la sede
+  no existe.
+- Las consultas de reservas siguen las reglas D1 y D5 sin cambios.
+
+Puntos que C1 no define (pendientes, no se asumen):
+- Si los campos agregados por sede de `GET /disponibilidad`
+  (`cantidad_fisica`, `cantidad_reservada`, `unidades_vencidas`,
+  `unidades_bloqueadas`) forman parte de la disponibilidad comercial o deben
+  reservarse a la propia sede.
+- Si las `asignaciones` (lote y existencia de la sede de recogida) de una
+  reserva deben ocultarse al operador de la sede solicitante (D1).
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

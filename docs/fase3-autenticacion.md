@@ -413,9 +413,14 @@ Migración `0003`: motivo de revocación `ADMINISTRATIVA`.
 - Existen y se usan: `auth.create_user`, `auth.update_user` (`disabled`,
   `password`), `auth.delete_user`, `auth.revoke_refresh_tokens`.
 - **No existe** gestión de MFA en el SDK de Python (`update_user` no acepta
-  factores). La retirada del TOTP usa la API REST de Identity Toolkit
-  `projects.accounts.update` con `mfa.enrollments` vacío, autenticada con las
-  ADC. **[POR VERIFICAR]** con Identity Platform real.
+  factores). La retirada usa la API REST de administración de Identity
+  Toolkit `POST /v1/projects/{proyecto}/accounts:update` con `localId` y
+  `mfa.enrollments = []`, autenticada con el token OAuth de la cuenta de
+  servicio (ADC; permiso `firebaseauth.users.update`). No se usa
+  `mfaEnrollment:withdraw`, que exige el ID token del propio usuario.
+- `enrollments = []` **elimina TODOS los factores inscritos** de la cuenta (no
+  solo el TOTP perdido); el campo `mfa` no modifica correo, nombre ni estado.
+  **[POR VERIFICAR]** con Identity Platform real.
 
 ### 10.4 Recuperación controlada de TOTP (sin bypass de MFA)
 
@@ -425,9 +430,12 @@ Migración `0003`: motivo de revocación `ADMINISTRATIVA`.
    personales (`RECUPERACION_TOTP_INICIADA`).
 3. El sistema revoca sesiones y tokens, sustituye la contraseña por un valor
    aleatorio que nadie conoce y retira los factores (`…_COMPLETADA`).
-4. El empleado restablece la contraseña con el enlace que Identity Platform
-   envía a su correo (frontend, fase 5) e inscribe un TOTP nuevo. Hasta
-   entonces la API le responde 403 `MFA_REQUERIDO`: nunca hay acceso sin TOTP.
+4. El backend **no** envía ni genera enlaces de restablecimiento. El propio
+   empleado solicita el restablecimiento seguro de contraseña al correo
+   verificado de su cuenta (flujo de Identity Platform desde el frontend,
+   fase 5), inicia sesión con la contraseña nueva e **inscribe un TOTP nuevo**.
+   Hasta completar ambos pasos la API le responde 403 `MFA_REQUERIDO`: nunca hay
+   acceso sin TOTP.
 
 ### 10.5 Recuperación del último administrador (procedimiento manual)
 

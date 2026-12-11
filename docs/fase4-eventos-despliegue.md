@@ -124,12 +124,13 @@ Decisiones ya aprobadas el 2026-12-10: PT-03, PN-03.P1, PN-03.P2, PN-10, PN-02.P
    - plazo de confirmación;
    - hora de la conciliación diaria.
 2. Decidir la retención de `outbox_evento`, `evento_procesado` y alertas cerradas (PN-11). No hay borrados automáticos.
-3. Crear temas, suscripciones (push con OIDC y la de revisión de fallidos), Jobs, Scheduler, cuentas de servicio e IAM según §3, y conceder los roles de BD.
-4. Verificar en real:
+3. Ratificar el cierre de la alerta de vencimiento tras una corrección auditada de la fecha (`docs/01-alcance.md` §8.19).
+4. Crear temas, suscripciones (push con OIDC y la de revisión de fallidos), Jobs, Scheduler, cuentas de servicio e IAM según §3, y conceder los roles de BD.
+5. Verificar en real:
    - el token OIDC de la suscripción push;
    - que Cloud Run entregue `Authorization` al contenedor;
    - `roles/run.invoker`;
    - `topics.publish` con ADC;
    - la ejecución de Jobs desde Scheduler;
    - el tema de mensajes fallidos.
-5. Pruebas de humo: un movimiento de inventario debe abrir su alerta en menos de 5 minutos más el tiempo de entrega.
+6. Pruebas de humo: un movimiento de inventario debe abrir su alerta en menos de 5 minutos más el tiempo de entrega.

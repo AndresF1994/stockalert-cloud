@@ -113,9 +113,10 @@ def evaluar_vencimiento(session: Session, reloj: Reloj, dias: int | None, sede_i
     abierta mientras haya unidades FÍSICAS (disponibles, bloqueadas y
     reservadas) y vencimiento - hoy <= `dias`, incluidos los ya vencidos; la
     fecha es la local de la zona aprobada (PN-06.P1) con el reloj de la BD. Se
-    cierra cuando el lote no tiene unidades físicas en la sede; también si su
-    fecha de vencimiento se corrige fuera de la ventana (PN-07). Debe
-    ejecutarse en una transacción."""
+    cierra cuando el lote no tiene unidades físicas en la sede. Aclaración
+    PENDIENTE DE RATIFICACIÓN (docs/01-alcance.md §8.19): también se cierra si
+    una corrección auditada de la fecha (PN-07) deja el lote fuera de la
+    ventana; la alerta se conserva CERRADA. Debe ejecutarse en una transacción."""
     dias = exigir_anticipacion(dias)
     session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:clave, 0))"),
                     {"clave": f"stockalert:vencimiento:{sede_id}:{lote_id}"})

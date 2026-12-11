@@ -576,7 +576,8 @@ Detalle en `docs/fase3-iam-despliegue.md`. Preparación documental y de código;
 | F4-3 | Idempotencia: el id del evento se registra en `evento_procesado` (migración `0005`) en la misma transacción que su efecto; duplicados y copias concurrentes no repiten nada; un fallo deshace también el registro y permite el reintento. Tipos no admitidos: `IGNORADO`. Mensajes mal formados: `EventoInvalido` (no reintentar) | Implementado |
 | F4-3 | El desbloqueo de un lote emite `LOTE_DESBLOQUEADO` (antes no dejaba evento, contra PN-03) | Implementado |
 | F4-3 | Rol de BD `stockalert_consumidor`: lee inventario y umbrales; solo escribe `alerta` y `evento_procesado` | Implementado |
-| F4-4 | Alerta de vencimiento por existencia (sede, lote): abierta mientras haya unidades **físicas** (incluidas bloqueadas y reservadas) y `vencimiento − hoy ≤ ALERTA_VENCIMIENTO_DIAS` con el reloj de la BD (incluye lotes ya vencidos, PN-06); se cierra al quedar sin unidades físicas en la sede (o si la fecha se corrige fuera de la ventana, PN-07) | **APROBADO 2026-12-10**; implementado |
+| F4-4 | Alerta de vencimiento por existencia (sede, lote): abierta mientras haya unidades **físicas** (incluidas bloqueadas y reservadas) y `vencimiento − hoy ≤ ALERTA_VENCIMIENTO_DIAS` con el reloj de la BD (incluye lotes ya vencidos, PN-06); se cierra al quedar sin unidades físicas en la sede | **APROBADO 2026-12-10**; implementado |
+| F4-4 | **Aclaración pendiente de ratificación por el responsable:** la alerta también se cierra cuando una corrección válida de la fecha de vencimiento (PN-07, `CORREGIR_VENCIMIENTO_LOTE`, solo administrador y auditada) sitúa el lote fuera de la ventana de 30 días. La alerta no se borra: queda `CERRADA` con el detalle del cierre (historial conservado). La corrección no emite evento: el cierre ocurre en la conciliación diaria | Implementado; **PENDIENTE DE RATIFICACIÓN** (no es una aprobación expresa) |
 | F4-4 | `ALERTA_VENCIMIENTO_DIAS` = 30 por defecto (PN-03.P1 aprobado) | Implementado |
 | F4-4 | Conciliación (`app/services/conciliacion.py`, `python -m scripts.conciliar_alertas`): recorre umbrales, existencias y alertas abiertas sin depender de eventos; una transacción por objeto; segura en paralelo. Ejecución diaria (PN-03.P2 aprobado). Usa el rol `stockalert_consumidor` | Implementado |
 | F4-5 | `GET /sedes/{id}/alertas` (filtros `estado`, `tipo`, `limite`) y `GET /sedes/{id}/umbrales`: administrador y operadores de esa sede (misma regla que C1) | Implementado |
@@ -597,6 +598,8 @@ Detalle en `docs/fase3-iam-despliegue.md`. Preparación documental y de código;
 | PT-03 | Publicador: **Cloud Run Job** programado **cada 5 minutos** con Cloud Scheduler. Consumidor: **Cloud Run privado** con **Pub/Sub push autenticado** (OIDC + IAM) |
 | Vencimiento | Por (sede, lote); cuenta toda existencia **física** (disponible, bloqueada y reservada); alerta abierta si quedan unidades y el vencimiento está dentro de 30 días o ya pasó; se cierra cuando el lote no tiene unidades físicas en esa sede; fechas en la zona aprobada |
 | Stock mínimo | Sin cambios: alerta cuando disponible vendible ≤ umbral |
+
+Pendiente de ratificación: el cierre de la alerta de vencimiento tras una corrección auditada de la fecha (ver §8.19).
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

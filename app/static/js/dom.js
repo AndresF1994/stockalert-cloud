@@ -8,6 +8,7 @@ const ATRIBUTOS = new Set([
   "disabled", "tabindex", "colspan", "rowspan", "scope", "autocomplete", "inputmode",
   "placeholder", "required", "min", "max", "step", "maxlength", "alt", "width", "height",
   "pattern", "spellcheck", "autocapitalize", "minlength",
+  "checked", "selected", "open", "rows", "list",
 ]);
 const ATRIBUTO_ARIA_O_DATA = /^(aria|data)-[a-z][a-z0-9-]*$/;
 
@@ -70,4 +71,9 @@ export async function conBotonOcupado(boton, accion) {
     boton.disabled = false;
     boton.removeAttribute("aria-busy");
   }
+}
+
+/** Fecha (AAAA-MM-DD) sin conversión de zona: los vencimientos son fechas de calendario. */
+export function fecha(iso) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(iso)) ? String(iso).split("-").reverse().join("/") : "—";
 }

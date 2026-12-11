@@ -378,6 +378,12 @@ Detalle en `docs/01-alcance.md` §8.8.
   - `POST /sesiones` solo tras el desafío TOTP; después, `signOut` de Firebase;
   - la CSP solo admite `identitytoolkit` y `securetoken` y el hash del import map;
   - la navegación por rol solo oculta opciones: FastAPI autoriza.
+- **Inventarios en el frontend [fase 5 F5-3]** (`docs/fase5-frontend.md` §6):
+  - solo endpoints existentes (una prueba lo exige con el OpenAPI);
+  - `Idempotency-Key` por operación lógica, reutilizada solo en reintentos
+    idénticos;
+  - recargar las cantidades desde la API, nunca calcularlas en el cliente;
+  - la lista de motivos de ajuste debe coincidir con `motivo_ajuste`.
 - **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
   §8.9):
   - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las

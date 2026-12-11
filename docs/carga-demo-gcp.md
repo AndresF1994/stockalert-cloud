@@ -127,10 +127,16 @@ DROP ROLE carga_demo;
 ### Personas
 
 - Quien crea el job necesita `roles/run.developer` sobre el job y `roles/iam.serviceAccountUser` sobre `sa-carga-demo`.
-- Quien lo ejecuta:
-  - con `roles/run.jobsExecutor` puede lanzar el diagnóstico, que son los argumentos por defecto;
-  - para pasar `--confirmar-carga` necesita `roles/run.jobsExecutorWithOverrides`.
-  - **[POR VERIFICAR]** los nombres exactos de esos roles en el proyecto.
+- Quien lo ejecuta. Los roles se conceden **sobre el job** `stockalert-carga-demo`, nunca sobre el proyecto, y se retiran en el paso 7 de §6:
+
+  | Rol | Permite | A quién |
+  |---|---|---|
+  | `roles/run.jobsExecutor` | Ejecutar el job con su configuración, es decir, solo el diagnóstico (argumentos por defecto) | Personas que deban comprobar el estado |
+  | `roles/run.jobsExecutorWithOverrides` | Ejecutar el job **anulando** argumentos, variables de entorno, número de tareas o tiempo máximo; lo necesita la carga (`--args=…,--confirmar-carga`) | **Solo el operador autorizado** que figure en el acta (§6, paso 4), durante la ventana de la carga |
+
+  `roles/run.jobsExecutorWithOverrides` permite ejecutar cualquier comando que acepte la imagen con la cuenta `sa-carga-demo` y su secreto. Por eso:
+  - no se concede de forma permanente ni a grupos;
+  - se revoca después de la carga.
 
 ### Creación (con autorización; los valores en mayúsculas son marcadores)
 
@@ -188,11 +194,11 @@ Requisitos previos:
 |---|---|---|---|
 | 1 | *Autorizado:* aplicar `rol_carga_demo.sql`, crear `carga_demo`, guardar el secreto y crear el job (§3 y §4) | Solo roles | Se aborta si `describe` no muestra el digest anotado |
 | 2 | **Diagnóstico sin escrituras:** `gcloud run jobs execute stockalert-carga-demo --region=REGION --wait`, y revisar los logs | No (`READ ONLY`) | `Estado de la base: VACIA` y `apto para cargar`; cualquier otro resultado detiene el proceso |
-| 3 | **Respaldo actualizado:** `gcloud sql backups create --instance=INSTANCIA --description="antes de carga demo"`; después, `gcloud sql backups list --instance=INSTANCIA` | No | Respaldo `SUCCESSFUL`; anotar su id y la hora (referencia para PITR) |
+| 3 | **Respaldo bajo demanda, inmediatamente antes de la carga:** `gcloud sql backups create --instance=stockalert-pg --description="antes de carga demo"`; después, `gcloud sql backups list --instance=stockalert-pg` | No | Respaldo `SUCCESSFUL`; anotar su id y su hora de fin en el acta. Es el **único** punto de vuelta atrás (ver «Restauración desde un respaldo») |
 | 4 | **Autorización de la carga:** acta con responsable, fecha, digest, id del respaldo y resultado del diagnóstico | No | Autorización explícita |
 | 5 | **Carga:** `gcloud run jobs execute stockalert-carga-demo --region=REGION --wait --args=-m,scripts.carga_demo,--admin-uid,UID_ADMIN,--confirmar-carga` | Sí, en una sola transacción | `Datos simulados cargados: 3 sedes, 10 lotes, 17 existencias.` |
 | 6 | **Verificación posterior** (detalle abajo) | No | Todo coincide |
-| 7 | **Retirada:** borrar el job, deshabilitar la versión del secreto, retirar el rol y el usuario de la base, y retirar `secretAccessor` | Solo roles | — |
+| 7 | **Retirada:** borrar el job, deshabilitar la versión del secreto, retirar el rol y el usuario de la base, y retirar `secretAccessor`, `roles/run.jobsExecutor` y `roles/run.jobsExecutorWithOverrides` | Solo roles | — |
 
 En el paso 6 se verifica lo siguiente:
 - Repetir el paso 2. Debe dar `COMPLETA` y `la carga íntegra ya existe`. Un aviso de otro administrador o un estado `ALTERADA` se investigan.
@@ -209,4 +215,35 @@ Si algo falla:
 - **El paso 5 falla:** la transacción se revierte. Repetir el diagnóstico debe dar `VACIA`.
 - **El diagnóstico da `PARCIAL`, `ALTERADA` o `CONFLICTO`:** no se reintenta; se revisa a mano.
   - Ningún rol de la aplicación puede borrar.
-  - Volver atrás significa restaurar el respaldo del paso 3 o un PITR anterior, con autorización. Restaurar sustituye la instancia **completa**.
+  - La única vuelta atrás completa es restaurar un respaldo (abajo), con autorización.
+
+### Restauración desde un respaldo
+
+En `stockalert-pg` los respaldos automáticos están habilitados, pero **PITR (recuperación a un punto en el tiempo) estaba deshabilitado** en la última verificación. Mientras siga así, se aplica lo siguiente:
+
+- **Puntos de restauración:** solo se puede volver al instante exacto de un respaldo, ya sea el automático diario o el creado en el paso 3. No es posible elegir un momento intermedio.
+- **Pérdida de datos:** todo lo escrito entre el respaldo y la restauración se pierde, no solo la carga demo:
+  - sesiones;
+  - auditoría;
+  - cambios de empleados o del administrador;
+  - alertas y cualquier otra operación.
+  - Por eso el respaldo se crea **justo antes** de la carga y se evita otra actividad en esa ventana.
+- **Habilitar PITR** sería un cambio en Cloud SQL. Queda fuera de esta propuesta y requiere su propia autorización.
+
+La restauración, con autorización explícita, se hace así:
+
+```bash
+gcloud sql backups list --instance=stockalert-pg          # localizar el id anotado en el acta
+gcloud sql backups restore ID_RESPALDO --restore-instance=stockalert-pg
+```
+
+> **Riesgo: sobrescribe TODA la instancia.**
+> - Restaurar sobre `stockalert-pg` reemplaza **todas las bases de datos** de la instancia por su contenido en el momento del respaldo.
+> - No se puede limitar a unas tablas ni deshacer solo la carga.
+> - Durante la restauración, la instancia no está disponible para la API, el servicio privado, el publicador ni el consumidor.
+> - La operación no se puede deshacer, salvo con otro respaldo anterior.
+
+Para reducir el riesgo:
+1. Antes de restaurar, crear un respaldo bajo demanda del estado actual. Así la restauración también tiene vuelta atrás.
+2. Si solo hay que inspeccionar el respaldo, restaurarlo en **otra** instancia (`--restore-instance=OTRA_INSTANCIA --backup-instance=stockalert-pg`). Esa instancia debe existir y su creación también requiere autorización. Así se evita sobrescribir `stockalert-pg`.
+3. Detener o pausar antes las escrituras (servicios y jobs) y, al terminar, comprobar las migraciones (`alembic current`), el administrador y el diagnóstico.

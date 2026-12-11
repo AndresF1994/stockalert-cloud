@@ -17,7 +17,12 @@ Uso:
   §8 paso 7). No inventa umbrales de stock mínimo (F4-1): los fija el
   administrador desde la aplicación. La carga queda auditada.
 - Prevalidación antes de escribir: estado de la base (VACIA, COMPLETA,
-  PARCIAL o CONFLICTO) y administrador. Solo se carga sobre una base VACIA.
+  ALTERADA, PARCIAL o CONFLICTO) y administrador. Solo se carga sobre una base
+  VACIA. COMPLETA exige conteos Y contenido de una carga íntegra (cantidades,
+  reservadas, bloqueos, vencimientos relativos, catálogo, movimientos, sin
+  reservas); si la demo ya se usó, queda ALTERADA y nunca se recarga.
+- En un entorno cloud la escritura exige --confirmar-carga. El Cloud Run Job
+  usa `python -m scripts.carga_demo` (docs/carga-demo-gcp.md).
 - Idempotente: si los datos ficticios ya están completos, no hace nada. Todo
   se escribe en una única transacción con un bloqueo consultivo, de modo que
   dos ejecuciones simultáneas no duplican la carga.
@@ -48,6 +53,7 @@ from app.models import (
     Movimiento,
     MovimientoDetalle,
     Presentacion,
+    Reserva,
     Sede,
     StockMinimo,
     Usuario,
@@ -66,6 +72,7 @@ CLAVE_BLOQUEO_CONSULTIVO = "stockalert.cargar_datos_simulados"
 ESTADO_VACIA = "VACIA"
 ESTADO_COMPLETA = "COMPLETA"
 ESTADO_PARCIAL = "PARCIAL"
+ESTADO_ALTERADA = "ALTERADA"
 ESTADO_CONFLICTO = "CONFLICTO"
 
 SEDES = [("CENTRO", "Droguería Centro"), ("NORTE", "Droguería Norte"), ("SUR", "Droguería Sur")]
@@ -131,6 +138,13 @@ ESPERADO = {
     "lote": len(LOTES),
     "existencia": sum(len(lineas) for lineas in INVENTARIO.values()),
 }
+# Una entrada por sede y una salida por sede con agotados; un detalle por línea.
+AGOTADAS = sum(1 for lineas in INVENTARIO.values() for c in lineas.values() if c == 0)
+SEDES_CON_AGOTADOS = sum(1 for lineas in INVENTARIO.values() if any(c == 0 for c in lineas.values()))
+MOVIMIENTOS_ESPERADOS = {TIPO_ENTRADA: len(INVENTARIO), TIPO_SALIDA: SEDES_CON_AGOTADOS}
+DETALLES_ESPERADOS = ESPERADO["existencia"] + AGOTADAS
+EXISTENCIA_BLOQUEADA = ("SUR", "LOR-B2")
+MAX_DIFERENCIAS = 20
 
 
 class CargaRechazada(Exception):
@@ -154,6 +168,12 @@ class Diagnostico:
     admin_uid: str | None = None
     admin_id: int | None = None
     problemas: list[str] = field(default_factory=list)
+    diferencias: list[str] = field(default_factory=list)
+    avisos: list[str] = field(default_factory=list)
+
+    @property
+    def completa(self) -> bool:
+        return self.estado == ESTADO_COMPLETA and not self.problemas
 
     @property
     def puede_cargar(self) -> bool:
@@ -165,8 +185,11 @@ class Diagnostico:
         for tabla, esperado in ESPERADO.items():
             salida.append(f"  {tabla}: {self.totales[tabla]} en total, {self.simulados[tabla]} "
                           f"ficticios de {esperado} esperados")
-        salida.append(f"  movimiento: {self.totales['movimiento']} en total")
         salida.append(f"  usuarios dev-*: {self.usuarios_dev}")
+        salida.append(f"  movimiento: {self.totales['movimiento']} en total; "
+                      f"reserva: {self.totales['reserva']} en total")
+        salida += [f"Diferencia: {d}" for d in self.diferencias]
+        salida += [f"Aviso: {a}" for a in self.avisos]
         salida += [f"Problema: {p}" for p in self.problemas]
         return salida
 
@@ -197,6 +220,78 @@ def _validar_admin(session: Session, admin_uid: str, problemas: list[str]) -> in
     return usuario.id
 
 
+def _comparar_contenido(session: Session) -> tuple[list[str], set[int]]:
+    """Compara el contenido con el de una carga íntegra recién hecha. Los
+    vencimientos se comparan por su desfase relativo, porque dependen del día
+    de la carga. Solo lecturas."""
+    dif: list[str] = []
+    sedes = {s.codigo: s for s in session.execute(select(Sede)).scalars()}
+    for codigo, nombre in SEDES:
+        sede = sedes.get(codigo)
+        if sede is None or sede.nombre != nombre or not sede.activa:
+            dif.append(f"sede {codigo}: nombre o estado distinto")
+
+    fabricantes = {f.id: f.nombre for f in session.execute(select(Fabricante)).scalars()}
+    medicamentos = {m.id: m for m in session.execute(select(Medicamento)).scalars()}
+    presentaciones = {p.registro_sanitario: p for p in session.execute(select(Presentacion)).scalars()}
+    for clave, nombre, principio, descripcion, forma, concentracion, unidad, banderas in CATALOGO:
+        p = presentaciones.get(f"{PREFIJO_REGISTRO}{clave}-0001")
+        m = medicamentos.get(p.medicamento_id) if p else None
+        esperado = (nombre, principio, descripcion, forma, concentracion, unidad, True,
+                    banderas.get("control_especial", False), banderas.get("requiere_formula", False),
+                    banderas.get("cadena_frio", False))
+        actual = None if p is None or m is None else (
+            m.nombre, m.principio_activo, p.descripcion, p.forma_farmaceutica, p.concentracion, p.unidad,
+            p.activa, p.control_especial, p.requiere_formula, p.cadena_frio)
+        if actual != esperado:
+            dif.append(f"presentación {clave}: catálogo, banderas regulatorias o estado distinto")
+
+    registro_de = {p.id: r for r, p in presentaciones.items()}
+    nombre_fab = dict(FABRICANTES)
+    lotes = {lote.numero: lote for lote in session.execute(select(Lote)).scalars()}
+    bases = set()
+    for numero, pres, fab, dias in LOTES:
+        lote = lotes.get(numero)
+        if (lote is None or registro_de.get(lote.presentacion_id) != f"{PREFIJO_REGISTRO}{pres}-0001"
+                or fabricantes.get(lote.fabricante_id) != nombre_fab[fab]):
+            dif.append(f"lote {numero}: presentación o fabricante distinto")
+            continue
+        bases.add(lote.fecha_vencimiento - timedelta(days=dias))
+    if len(bases) > 1:
+        dif.append("vencimientos: no conservan los desfases de la carga (algún lote se modificó)")
+
+    codigo_sede = {s.id: c for c, s in sedes.items()}
+    numero_lote = {lote.id: n for n, lote in lotes.items()}
+    existencias = {(codigo_sede.get(e.sede_id), numero_lote.get(e.lote_id)): e
+                   for e in session.execute(select(Existencia)).scalars()}
+    for codigo, lineas in INVENTARIO.items():
+        for numero, cantidad in lineas.items():
+            e = existencias.get((codigo, numero))
+            esperado_ex = (cantidad, 0, (codigo, numero) == EXISTENCIA_BLOQUEADA)
+            if e is None or (e.cantidad_fisica, e.cantidad_reservada, e.bloqueada) != esperado_ex:
+                dif.append(f"existencia {codigo}/{numero}: cantidad física, reservada o bloqueo distinto")
+
+    movimientos = session.execute(select(Movimiento.tipo_codigo, Movimiento.observacion, Movimiento.usuario_id)
+                                  ).all()
+    por_tipo: dict[str, int] = {}
+    for tipo, observacion, _ in movimientos:
+        por_tipo[tipo] = por_tipo.get(tipo, 0) + 1
+        if not (observacion or "").startswith(OBSERVACION):
+            dif.append("movimientos: hay movimientos posteriores a la carga")
+            break
+    if por_tipo != MOVIMIENTOS_ESPERADOS:
+        dif.append("movimientos: tipos o número distinto del de la carga")
+    if _contar(session, select(func.count()).select_from(MovimientoDetalle)) != DETALLES_ESPERADOS:
+        dif.append("movimientos: número de detalles distinto del de la carga")
+    usuarios = {u for *_, u in movimientos}
+    bloqueos = session.execute(select(BloqueoExistencia.accion, BloqueoExistencia.usuario_id)).all()
+    if [a for a, _ in bloqueos] != [ACCION_BLOQUEO] or len(usuarios) != 1 or {u for _, u in bloqueos} != usuarios:
+        dif.append("trazabilidad: bloqueos o autoría de la carga distintos")
+    if _contar(session, select(func.count()).select_from(Reserva)):
+        dif.append("reservas: existen reservas posteriores a la carga")
+    return dif, usuarios
+
+
 def diagnosticar(session: Session, admin_uid: str | None = None) -> Diagnostico:
     """Prevalidación de solo lectura."""
     codigos = [c for c, _ in SEDES]
@@ -215,6 +310,7 @@ def diagnosticar(session: Session, admin_uid: str | None = None) -> Diagnostico:
         "lote": _contar(session, select(func.count()).select_from(Lote)),
         "existencia": _contar(session, select(func.count()).select_from(Existencia)),
         "movimiento": _contar(session, select(func.count()).select_from(Movimiento)),
+        "reserva": _contar(session, select(func.count()).select_from(Reserva)),
     }
     simulados = {
         "sede": _contar(session, select(func.count()).select_from(Sede).where(Sede.codigo.in_(codigos))),
@@ -231,10 +327,14 @@ def diagnosticar(session: Session, admin_uid: str | None = None) -> Diagnostico:
     usuarios_dev = _contar(session, select(func.count()).select_from(Usuario)
                            .where(Usuario.uid_externo.startswith(PREFIJO_USUARIO_DEV)))
 
+    diferencias: list[str] = []
+    usuarios_movimientos: set[int] = set()
     if all(v == 0 for v in totales.values()):
         estado = ESTADO_VACIA
     elif simulados == ESPERADO and all(totales[t] == ESPERADO[t] for t in ESPERADO):
-        estado = ESTADO_COMPLETA
+        # Los conteos coinciden: COMPLETA solo si el contenido es el de una carga recién hecha.
+        diferencias, usuarios_movimientos = _comparar_contenido(session)
+        estado = ESTADO_ALTERADA if diferencias else ESTADO_COMPLETA
     elif any(simulados.values()):
         estado = ESTADO_PARCIAL
     else:
@@ -243,6 +343,9 @@ def diagnosticar(session: Session, admin_uid: str | None = None) -> Diagnostico:
     problemas: list[str] = []
     if estado == ESTADO_PARCIAL:
         problemas.append("Carga parcial o datos ficticios alterados: revisión manual; no se escribe nada.")
+    elif estado == ESTADO_ALTERADA:
+        problemas.append("Los datos ficticios existen pero no coinciden con una carga íntegra (cantidades, "
+                         "vencimientos, estados o trazabilidad): revisión manual; no se escribe nada.")
     elif estado == ESTADO_CONFLICTO:
         problemas.append("La base contiene datos que no son los ficticios: no se mezclan; no se escribe nada.")
 
@@ -251,7 +354,11 @@ def diagnosticar(session: Session, admin_uid: str | None = None) -> Diagnostico:
         admin_id = _validar_admin(session, admin_uid, problemas)
     elif estado == ESTADO_VACIA and usuarios_dev:
         problemas.append("Ya existen usuarios dev-* sin inventario: carga local parcial.")
-    return Diagnostico(estado, totales, simulados, usuarios_dev, admin_uid, admin_id, problemas)
+    avisos: list[str] = []
+    if estado == ESTADO_COMPLETA and admin_id is not None and usuarios_movimientos != {admin_id}:
+        avisos.append("La carga existente se atribuyó a otro administrador; no se modifica.")
+    return Diagnostico(estado, totales, simulados, usuarios_dev, admin_uid, admin_id, problemas,
+                       diferencias[:MAX_DIFERENCIAS], avisos)
 
 
 def cargar(session: Session, zona: str, *, admin_uid: str | None = None) -> Resumen:
@@ -261,7 +368,7 @@ def cargar(session: Session, zona: str, *, admin_uid: str | None = None) -> Resu
     session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:clave))"),
                     {"clave": CLAVE_BLOQUEO_CONSULTIVO})
     diagnostico = diagnosticar(session, admin_uid)
-    if diagnostico.estado == ESTADO_COMPLETA and not diagnostico.problemas:
+    if diagnostico.completa:
         return Resumen(creado=False)
     if not diagnostico.puede_cargar:
         raise CargaRechazada("; ".join(diagnostico.problemas) or f"Estado {diagnostico.estado}.")
@@ -362,14 +469,23 @@ def _argumentos(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--admin-uid", help="uid de Identity Platform de un administrador global ya existente; "
                                             "obligatorio en un entorno cloud")
     parser.add_argument("--diagnostico", action="store_true", help="solo prevalidación, sin escrituras")
+    parser.add_argument("--confirmar-carga", action="store_true",
+                        help="obligatorio para escribir en un entorno cloud (sin él, solo --diagnostico)")
     return parser.parse_args(argv)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, exigir_admin: bool = False) -> int:
+    """exigir_admin: el punto de entrada del Cloud Run Job (scripts.carga_demo)
+    nunca admite el modo local, aunque no detecte un entorno cloud."""
     args = _argumentos(argv)
     settings = get_settings()
-    if es_entorno_cloud(settings) and args.admin_uid is None:
+    en_nube = es_entorno_cloud(settings)
+    if (en_nube or exigir_admin) and args.admin_uid is None:
         print("En un entorno cloud no se crean usuarios dev-*: indica --admin-uid.", file=sys.stderr)
+        return 2
+    if en_nube and not args.diagnostico and not args.confirmar_carga:
+        print("En un entorno cloud la escritura exige --confirmar-carga (ejecuta antes --diagnostico).",
+              file=sys.stderr)
         return 2
     engine = crear_engine(settings)
     try:
@@ -380,9 +496,14 @@ def main(argv: list[str] | None = None) -> int:
                 diagnostico = diagnosticar(session, args.admin_uid)
                 session.rollback()
             print("\n".join(diagnostico.lineas()))
-            ok = diagnostico.puede_cargar or (diagnostico.estado == ESTADO_COMPLETA and not diagnostico.problemas)
-            print("Diagnóstico sin escrituras: " + ("apto." if ok else "NO apto."))
-            return 0 if ok else 2
+            if diagnostico.puede_cargar:
+                veredicto = "apto para cargar."
+            elif diagnostico.completa:
+                veredicto = "la carga íntegra ya existe; no hay nada que hacer."
+            else:
+                veredicto = "NO apto."
+            print(f"Diagnóstico sin escrituras: {veredicto}")
+            return 0 if diagnostico.puede_cargar or diagnostico.completa else 2
         try:
             resumen = ejecutar_transaccion(factory, lambda s: cargar(s, settings.chain_timezone,
                                                                      admin_uid=args.admin_uid))

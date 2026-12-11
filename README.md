@@ -67,6 +67,8 @@ python -m scripts.cargar_datos_simulados   # idempotente
 Crea Droguería Centro, Norte y Sur con productos disponibles, agotados,
 bloqueados y vencidos, y usuarios de desarrollo `dev-admin`, `dev-op-centro`,
 `dev-op-norte`, `dev-op-sur` (sin contraseñas).
+En la nube no se crean usuarios `dev-*`: se exige `--admin-uid` de un administrador ya inicializado
+(admite `--diagnostico`, sin escrituras). En GCP: `docs/carga-demo-gcp.md`.
 
 ### API
 ```bash

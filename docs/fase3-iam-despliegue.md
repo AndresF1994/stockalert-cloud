@@ -136,6 +136,7 @@ Las salvaguardas del código ya probadas son estas:
 5. Construir la imagen en Artifact Registry y desplegar el servicio privado (`--no-allow-unauthenticated`). Conceder `run.invoker` solo a `sa-api-publica`.
 6. Desplegar el servicio público con `ADMIN_SERVICE_URL`.
 7. Crear el primer administrador. No hay API para ello: procedimiento de emergencia de `docs/fase3-autenticacion.md` §10.5 y alta manual en BD, con dos personas y acta.
+   - Inventario ficticio de demostración (opcional, **después** de este paso): Cloud Run Job con `python -m scripts.carga_demo`, imagen por digest, rol PostgreSQL temporal `stockalert_carga_demo` y secuencia diagnóstico → respaldo → carga autorizada → verificación. Ver `docs/carga-demo-gcp.md` **[PROPUESTA]**.
 8. Verificar en real los puntos [POR VERIFICAR]:
    - revocación y `firebaseauth.users.get`;
    - renovación de tokens con TOTP;

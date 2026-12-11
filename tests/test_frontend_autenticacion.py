@@ -421,9 +421,9 @@ test("navegación por rol: el operador no ve secciones de administrador", () => 
   const admin = { rol: "ADMINISTRADOR", sede_id: null };
   const operador = { rol: "OPERADOR", sede_id: 2 };
   assert.deepEqual(seccionesPara(admin).map((s) => s.ruta),
-    ["/inicio", "/sedes", "/catalogo", "/inventario", "/movimientos", "/sesiones"]);
+    ["/inicio", "/sedes", "/catalogo", "/inventario", "/movimientos", "/reservas", "/sesiones"]);
   assert.deepEqual(seccionesPara(operador).map((s) => s.ruta),
-    ["/inicio", "/mi-sede", "/catalogo", "/inventario", "/movimientos", "/sesiones"]);
+    ["/inicio", "/mi-sede", "/catalogo", "/inventario", "/movimientos", "/reservas", "/sesiones"]);
   assert.deepEqual(seccionesPara(null), []);
   assert.equal(resolverRuta(null, "/sedes"), "/acceso");
   assert.equal(resolverRuta(operador, "/sedes"), "/sin-permiso");

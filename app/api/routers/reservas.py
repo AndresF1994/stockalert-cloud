@@ -5,9 +5,9 @@
 - Consultas (D1, D4, D5): solo lectura; nunca expiran ni liberan existencias.
 """
 
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Path, status
+from fastapi import APIRouter, Path, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import ActorDep, FactoryDep, IdempotencyKey, RelojDep, SessionDep, SettingsDep, escribir_idempotente
@@ -66,6 +66,22 @@ def crear_reserva(datos: ReservaCrear, actor: ActorDep, settings: SettingsDep, f
         operacion=lambda s, r: reservas.crear_reserva(s, actor, r, settings.reserva_vigencia_horas, datos),
         codigo_exito=status.HTTP_201_CREATED,
     )
+
+
+@router.get(
+    "",
+    response_model=list[ReservaConsultaLeer],
+    summary="Listar reservas (solo lectura)",
+    description="F5-4. Permisos de D1: el administrador ve todas (o las de `sede_id`, como solicitante o de "
+    "recogida); un operador solo las de su sede (si indica otra `sede_id`, 403). Orden: más recientes primero. "
+    "`vencida` se calcula con el reloj de PostgreSQL y la consulta nunca modifica reservas (D4).",
+    responses={**_E401, **_E403},
+)
+def listar(session: SessionDep, reloj: RelojDep, actor: ActorDep,
+           sede_id: int | None = Query(default=None, gt=0),
+           estado: Literal["ACTIVA", "COMPLETADA", "CANCELADA", "EXPIRADA"] | None = None,
+           limite: int = Query(default=50, ge=1, le=200)):
+    return reservas.listar_reservas(session, actor, reloj, sede_id=sede_id, estado=estado, limite=limite)
 
 
 @router.get(

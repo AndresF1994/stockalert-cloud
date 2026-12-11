@@ -197,7 +197,7 @@ def test_todas_las_escrituras_separan_registro_y_recarga():
 # ----------------------------------------------------------------- contratos con la API real
 
 LLAMADA = re.compile(r"""api\.(get|post|put|patch|delete)\(\s*[`"]([^`"]+)[`"]""")
-MOVIMIENTO = re.compile(r"""enviarMovimiento\(\s*operacion,\s*`([^`]+)`""")
+MOVIMIENTO = re.compile(r"""enviar(?:Movimiento|Idempotente)\((?:[^,()]|\([^)]*\))*,\s*[`"]([^`"]+)[`"]""")
 
 
 def plantilla_a_regex(ruta: str) -> str:

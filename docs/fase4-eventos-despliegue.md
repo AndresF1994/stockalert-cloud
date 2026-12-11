@@ -84,10 +84,11 @@ Ningún error confirma el mensaje: no hay pérdidas silenciosas.
 | Outbox → Pub/Sub | Reintentos sin límite con espera exponencial de 30 s a 1 h. El evento solo se marca publicado tras `messageIds` | Monitorizar `pendientes()`: el evento más antiguo y el número máximo de intentos |
 | Pub/Sub → consumidor | 204 confirma tras el commit (procesado, duplicado o ignorado); cualquier otro código hace que Pub/Sub reintente | Suscripción push con `retryPolicy` exponencial (propuesta: 10 s a 600 s) y plazo de confirmación de 60 s **[valores por aprobar]** |
 | Mensajes fallidos | `deadLetterPolicy` hacia `stockalert-eventos-fallidos`, con una suscripción **pull** de revisión manual; nada los elimina automáticamente. Un mensaje revisado y corregido puede reinyectarse; el consumidor es idempotente | `maxDeliveryAttempts` (propuesta: 10) **[por aprobar]** |
-| Retención en Pub/Sub | Mínima necesaria | Por defecto 7 días en suscripciones; el tema sin retención adicional **[POR DECIDIR]** |
-| `outbox_evento` | Crece sin límite: no hay borrado (el rol no tiene DELETE) | Purga de eventos publicados antiguos con un rol de mantenimiento aparte **[PENDIENTE, PN-11]** |
-| `evento_procesado` | Crece sin límite | Conservar al menos la ventana de reentrega de Pub/Sub y purgar después **[PENDIENTE, PN-11]** |
-| `alerta` | Las cerradas se conservan como historial | Retención **[PENDIENTE, PN-11]** |
+| Retención en Pub/Sub | Mínima necesaria | Por defecto 7 días en suscripciones; el tema sin retención adicional **[PENDIENTE: parámetro de Pub/Sub, no forma parte de PN-11]** |
+| `outbox_evento` | Se conserva durante todo el MVP (PN-11, APROBADO 2026-12-10); sin eliminaciones automáticas | Revisión mensual del crecimiento |
+| `evento_procesado` | Se conserva durante todo el MVP (PN-11); sin eliminaciones automáticas | Revisión mensual del crecimiento |
+| `alerta` | Abiertas y cerradas se conservan durante todo el MVP (PN-11) | Revisión mensual del crecimiento |
+| `operacion_auditoria` | Se conserva durante todo el MVP (PN-11); inmutable | Revisión mensual del crecimiento |
 
 ## 6. Matriz de roles PostgreSQL (`scripts/sql/roles_produccion.sql`)
 
@@ -123,7 +124,7 @@ Decisiones ya aprobadas el 2026-12-10: PT-03, PN-03.P1, PN-03.P2, PN-10, PN-02.P
    - `maxDeliveryAttempts`;
    - plazo de confirmación;
    - hora de la conciliación diaria.
-2. Decidir la retención de `outbox_evento`, `evento_procesado` y alertas cerradas (PN-11). No hay borrados automáticos.
+2. Retención en la base de datos: ya decidida (PN-11, APROBADO 2026-12-10). Se conserva todo durante el MVP, sin eliminaciones automáticas ni infraestructura adicional, con revisión mensual del crecimiento de las tablas y del almacenamiento de PostgreSQL. Sigue pendiente la retención de respaldos de Cloud SQL (`docs/fase3-iam-despliegue.md` §4).
 3. Crear temas, suscripciones (push con OIDC y la de revisión de fallidos), Jobs, Scheduler, cuentas de servicio e IAM según §3, y conceder los roles de BD.
 4. Verificar en real:
    - el token OIDC de la suscripción push;

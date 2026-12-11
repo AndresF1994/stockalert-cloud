@@ -78,11 +78,12 @@ Las salvaguardas del código ya probadas son estas:
   - `stockalert_publicador` (F4-2, para `sa-publicador-outbox`): `SELECT` del outbox y `UPDATE` solo de `publicado_en`, `intentos`, `siguiente_intento_en` y `ultimo_error`.
   - `stockalert_consumidor` (F4-3, para `sa-worker-alertas`): lectura de presentaciones, lotes, existencias y umbrales; escritura solo en `alerta` y `evento_procesado`.
   - Ningún rol tiene `DELETE`, `TRUNCATE`, `TRIGGER`, `REFERENCES` ni DDL.
+  - **Retención (PN-11, APROBADO 2026-12-10):** `operacion_auditoria`, `outbox_evento`, `evento_procesado` y `alerta` se conservan durante todo el MVP, sin eliminaciones automáticas ni infraestructura adicional. Se revisa mensualmente el crecimiento de las tablas y el almacenamiento de Cloud SQL.
   - La prueba ejecuta ambos servicios con esos roles, comprueba que funcionan y que la auditoría no puede modificarse, borrarse ni truncarse.
 - Autenticación IAM a la base de datos, sin contraseñas. Cada usuario IAM recibe su rol de grupo (`GRANT stockalert_api TO "sa-api-publica@…"`) **[POR VERIFICAR el formato del usuario IAM en Cloud SQL]**.
 - Las migraciones solo las ejecuta `sa-migraciones`. Las aplicaciones nunca son propietarias de las tablas.
 - Conexión por el conector de Cloud SQL o IP privada; sin IP pública abierta. SSL obligatorio.
-- **Respaldos:** backups automáticos diarios con recuperación a un punto en el tiempo y retención acordada **[PENDIENTE: PN-11 y días de retención]**. Las exportaciones van a un bucket con retención bloqueada que solo puede escribir el agente de servicio de Cloud SQL. Hay que probar una restauración antes de producción.
+- **Respaldos:** backups automáticos diarios con recuperación a un punto en el tiempo; la retención de los respaldos (días de backups y de recuperación a un punto en el tiempo, y exportaciones) sigue **[PENDIENTE]** y no forma parte de PN-11. Las exportaciones van a un bucket con retención bloqueada que solo puede escribir el agente de servicio de Cloud SQL. Hay que probar una restauración antes de producción.
 
 ## 5. Secretos
 
@@ -117,9 +118,9 @@ Las salvaguardas del código ya probadas son estas:
 - **Identity Platform:**
   - TOTP sin SMS (sin coste por mensaje);
   - límites de usuarios activos según el nivel **[POR VERIFICAR precios]**.
-- **Pub/Sub y Scheduler:** retención mínima de mensajes y pocos trabajos.
+- **Pub/Sub y Scheduler:** pocos trabajos; la retención de mensajes es un parámetro de Pub/Sub **[PENDIENTE]**, no forma parte de PN-11.
 - **Costes que añade C6:**
-  - cada petición autenticada escribe en `sesion`;
+  - cada petición autenticada escribe en `sesion` (su retención no forma parte de PN-11 y sigue pendiente);
   - limpieza periódica de sesiones antiguas pendiente.
 
 ## 8. Pasos pendientes para el despliegue (ninguno realizado)

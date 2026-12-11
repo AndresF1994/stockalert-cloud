@@ -286,7 +286,8 @@ concurrente. La revocación en Identity Platform, en
   Cloud Run, solo se reenvía la cookie `__session`; habría que adaptar el nombre
   y revisar el diseño.
 - Duración máxima de 12 horas provisional: requiere confirmación del equipo.
-- Limpieza periódica de sesiones antiguas (retención) no implementada.
+- Limpieza periódica de sesiones antiguas (retención de la tabla `sesion`) no
+  implementada; PN-11 no cubre esta tabla y sigue pendiente.
 - Sin límite de sesiones simultáneas por usuario.
 - Cada petición autenticada escribe en `sesion` (registro de actividad).
 - Documentación de cookies, Bearer y errores en OpenAPI: hecha en C8 (§9).
@@ -320,14 +321,19 @@ cambian.
   auditoría no hay sesión ni revocación). Los rechazos usan una transacción
   propia; si la auditoría falla se registra un error en el log y se mantiene el
   rechazo original.
-- **Lecturas denegadas** no se auditan: depende de PN-11 (PENDIENTE).
+- **Consultas:** PN-11 (APROBADO 2026-12-10) establece únicamente que las
+  consultas ordinarias de inventario no se auditan individualmente.
+- **Lecturas denegadas:** hoy no se auditan; es una cuestión independiente de
+  PN-11, **todavía no decidida**.
 - **Acceso:** no hay endpoint de consulta de la auditoría (no amplía la
   superficie pública).
 
 Riesgos pendientes: el trigger no impide `TRUNCATE` ni a un rol con privilegios
 de propietario; la integridad completa exige que la API use un rol de base de
 datos sin `TRUNCATE`, `UPDATE`, `DELETE` ni DDL sobre la tabla (configuración de
-Cloud SQL e IAM, pendiente). Retención de la auditoría: PN-11.
+Cloud SQL e IAM, pendiente). Retención de la auditoría: se conserva durante todo
+el MVP, sin eliminaciones automáticas (PN-11, APROBADO 2026-12-10;
+`docs/01-alcance.md` §8.21).
 
 ## 9. Superficie pública y OpenAPI (C8)
 

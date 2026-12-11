@@ -15,6 +15,7 @@ export const SECCIONES = Object.freeze([
   { ruta: "/inventario", texto: "Inventario", roles: [ROLES.ADMINISTRADOR, ROLES.OPERADOR] },
   { ruta: "/movimientos", texto: "Movimientos", roles: [ROLES.ADMINISTRADOR, ROLES.OPERADOR] },
   { ruta: "/reservas", texto: "Reservas", roles: [ROLES.ADMINISTRADOR, ROLES.OPERADOR] },
+  { ruta: "/alertas", texto: "Alertas", roles: [ROLES.ADMINISTRADOR, ROLES.OPERADOR] },
   { ruta: "/sesiones", texto: "Mis sesiones", roles: [ROLES.ADMINISTRADOR, ROLES.OPERADOR] },
 ]);
 

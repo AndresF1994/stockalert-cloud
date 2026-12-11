@@ -9,7 +9,8 @@ from sqlalchemy import text
 from app.api.deps import CABECERA_CSRF, COOKIE_SESION, METODOS_SEGUROS
 from app.api.manejadores import registrar_manejadores
 from app.api.cliente_admin import ClienteAdministracion, ClienteAdministracionCloudRun
-from app.api.routers import administracion, alertas, catalogo, disponibilidad, reservas, sedes, sesiones, usuario
+from app.api.routers import (administracion, alertas, catalogo, configuracion, disponibilidad, reservas, sedes,
+                             sesiones, usuario)
 from app.api.seguridad_http import montar_frontend, registrar_cabeceras_seguridad, registrar_documentacion
 from app.core.config import AUTH_MODE_DEV, AUTH_MODE_IDENTITY_PLATFORM, Settings, es_entorno_cloud, get_settings
 from app.core.seguridad import VerificadorIdToken
@@ -77,7 +78,9 @@ def exigir_autenticacion_operativa(
 # C8: rutas públicas aprobadas (sin credenciales). Cualquier otra ruta de la
 # API depende de `obtener_actor`. /docs y /openapi.json también son públicas, y
 # desde F5-1 los archivos estáticos del frontend en /app/ (fuera del OpenAPI).
-RUTAS_PUBLICAS = frozenset({("GET", "/salud"), ("POST", "/sesiones")})
+# F5-2: GET /configuracion-frontend (configuración pública del SDK web; solo
+# identity_platform).
+RUTAS_PUBLICAS = frozenset({("GET", "/salud"), ("POST", "/sesiones"), ("GET", "/configuracion-frontend")})
 CABECERA_UID_DEV = "X-Usuario-Uid"  # solo la declara `obtener_actor`
 _ERROR = {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorLeer"}}}}
 
@@ -220,6 +223,8 @@ def create_app(
         app.include_router(sesiones.router)
         # C9: intermediario hacia el servicio privado (nunca Identity Platform directo).
         app.include_router(administracion.router)
+        # F5-2: configuración pública del SDK web de Firebase para el frontend.
+        app.include_router(configuracion.router)
     _documentar_seguridad(app, settings)
     # F5-1: frontend estático en /app/ (mismo origen; sin datos ni credenciales).
     montar_frontend(app)

@@ -16,7 +16,8 @@ from tests.sesiones_ayuda import URL_BASE, abrir_sesion, identidad
 from tests.test_autenticacion_bearer import PROYECTO, _entorno_limpio, settings_ip  # noqa: F401
 from tests.verificador_simulado import VerificadorSimulado
 
-PUBLICAS_IP = {("GET", "/salud"), ("POST", "/sesiones")}
+# F5-2: GET /configuracion-frontend, habilitada explícitamente como pública.
+PUBLICAS_IP = {("GET", "/salud"), ("POST", "/sesiones"), ("GET", "/configuracion-frontend")}
 PUBLICAS_DEV = {("GET", "/salud")}
 INSEGUROS = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -127,7 +128,7 @@ def test_openapi_documenta_esquemas_de_seguridad_y_errores(cliente):
     assert (esquemas["CsrfToken"]["in"], esquemas["CsrfToken"]["name"]) == ("header", CABECERA_CSRF)
     assert "ErrorLeer" in documento["components"]["schemas"]
     for metodo, ruta, op in operaciones(cliente):
-        if (metodo, ruta) == ("GET", "/salud"):
+        if (metodo, ruta) in {("GET", "/salud"), ("GET", "/configuracion-frontend")}:
             assert op["security"] == []
             continue
         if (metodo, ruta) == ("POST", "/sesiones"):

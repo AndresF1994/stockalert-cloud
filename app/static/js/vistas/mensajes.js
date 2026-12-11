@@ -18,3 +18,12 @@ export function vistaError(contenedor, error) {
     error && error.codigo ? el("p", {}, `Código: ${error.codigo}`) : null,
   );
 }
+
+export function vistaSinPermiso(contenedor) {
+  reemplazar(contenedor,
+    el("h1", {}, "Sin permiso"),
+    el("p", { clase: "aviso aviso--error", atributos: { role: "alert" } },
+      "Esta sección no está disponible para tu rol."),
+    el("p", {}, el("a", { atributos: { href: "#/inicio" } }, "Volver al inicio")),
+  );
+}

@@ -7,6 +7,7 @@ const ATRIBUTOS = new Set([
   "id", "class", "role", "href", "type", "name", "value", "for", "title", "lang", "hidden",
   "disabled", "tabindex", "colspan", "rowspan", "scope", "autocomplete", "inputmode",
   "placeholder", "required", "min", "max", "step", "maxlength", "alt", "width", "height",
+  "pattern", "spellcheck", "autocapitalize", "minlength",
 ]);
 const ATRIBUTO_ARIA_O_DATA = /^(aria|data)-[a-z][a-z0-9-]*$/;
 
@@ -50,4 +51,23 @@ export function el(etiqueta, opciones = {}, ...hijos) {
 /** Sustituye todo el contenido de un contenedor. */
 export function reemplazar(contenedor, ...nodos) {
   contenedor.replaceChildren(...nodos.flat().filter((n) => n !== null && n !== undefined).map(aNodo));
+}
+
+/** Fecha y hora legibles en la zona de la cadena (PN-06.P1). */
+export function fechaHora(iso) {
+  const fecha = new Date(iso);
+  if (Number.isNaN(fecha.getTime())) return "—";
+  return fecha.toLocaleString("es-CO", { timeZone: "America/Bogota", dateStyle: "medium", timeStyle: "short" });
+}
+
+/** Ejecuta una acción con el botón desactivado mientras dura. */
+export async function conBotonOcupado(boton, accion) {
+  boton.disabled = true;
+  boton.setAttribute("aria-busy", "true");
+  try {
+    return await accion();
+  } finally {
+    boton.disabled = false;
+    boton.removeAttribute("aria-busy");
+  }
 }

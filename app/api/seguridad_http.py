@@ -26,13 +26,30 @@ DIRECTORIO_ESTATICOS = Path(__file__).resolve().parent.parent / "static"
 PREFIJO_FRONTEND = "/app"
 RUTA_DOCS = "/docs"
 
+# F5-2: el SDK web de Firebase (13.5.0, copiado sin modificar en
+# app/static/vendor/) importa firebase-app.js por su URL de gstatic. El import
+# map en línea de index.html la redirige al archivo local; su hash SHA-256 es el
+# ÚNICO script en línea autorizado. El SDK solo se conecta a estas dos APIs.
+ORIGENES_IDENTITY_PLATFORM = ("https://identitytoolkit.googleapis.com", "https://securetoken.googleapis.com")
+_IMPORT_MAP = re.compile(r'<script type="importmap">(.*?)</script>', re.DOTALL)
+
+
+def hashes_import_map() -> list[str]:
+    html = (DIRECTORIO_ESTATICOS / "index.html").read_text(encoding="utf-8")
+    return [hash_csp(m) for m in _IMPORT_MAP.findall(html)]
+
+
+def hash_csp(contenido: str) -> str:
+    return "'sha256-" + base64.b64encode(hashlib.sha256(contenido.encode("utf-8")).digest()).decode("ascii") + "'"
+
+
 CSP_APLICACION = "; ".join([
     "default-src 'none'",
-    "script-src 'self'",
+    " ".join(["script-src 'self'", *hashes_import_map()]),
     "style-src 'self'",
     "img-src 'self'",
     "font-src 'self'",
-    "connect-src 'self'",
+    " ".join(["connect-src 'self'", *ORIGENES_IDENTITY_PLATFORM]),
     "manifest-src 'self'",
     "form-action 'self'",
     "base-uri 'none'",
@@ -58,10 +75,6 @@ CABECERAS_COMUNES = {
 }
 
 _SCRIPT_EN_LINEA = re.compile(r"<script>(.*?)</script>", re.DOTALL)
-
-
-def hash_csp(contenido: str) -> str:
-    return "'sha256-" + base64.b64encode(hashlib.sha256(contenido.encode("utf-8")).digest()).decode("ascii") + "'"
 
 
 def csp_documentacion(html: str) -> str:

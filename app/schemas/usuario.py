@@ -15,3 +15,14 @@ class UsuarioActualLeer(BaseModel):
     uid: str
     rol: Literal["ADMINISTRADOR", "OPERADOR"]
     sede_id: int | None
+
+
+class ConfiguracionFrontendLeer(BaseModel):
+    """F5-2: configuración PÚBLICA mínima del SDK web de Firebase. Sin secretos:
+    la clave de API web identifica el proyecto y se restringe por dominio."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    api_key: str
+    auth_domain: str
+    project_id: str

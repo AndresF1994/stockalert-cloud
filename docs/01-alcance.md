@@ -539,6 +539,7 @@ Detalle en `docs/fase3-autenticacion.md` §9.
 | OpenAPI | Esquemas Bearer, cookie de sesión y CSRF; 401 y 403 en toda ruta protegida; 503 en `POST /sesiones`; sin información sensible |
 | Pendiente | Decidir si `/docs` y `/openapi.json` siguen públicos en producción |
 | Fase 5 (F5-1) | Los archivos estáticos del frontend en `/app/` son públicos, solo de lectura y sin datos. `GET /yo` está protegido (§8.22) |
+| Fase 5 (F5-2) | `GET /configuracion-frontend` es pública (configuración web de Firebase, sin secretos; solo con identity_platform) |
 
 ### 8.17 Administración privada de identidades, fase 3 (C9)
 
@@ -629,7 +630,8 @@ Detalle en `docs/fase5-frontend.md`.
 | Servicio | Servicio público, en `/app/`, desde `app/static/` (mismo origen). Navegación por hash |
 | `GET /yo` | Protegido con `obtener_actor`. Devuelve solo `usuario_id`, `uid`, `rol` y `sede_id`. El frontend solo oculta opciones |
 | Seguridad | Cabeceras de seguridad y CSP restrictiva en todas las respuestas. `/docs` con una CSP propia por hash. Sin almacenamiento de tokens en el navegador |
-| Pendiente (F5-2) | SDK de Firebase (incluido en el repositorio o desde una CDN), entrega de la configuración pública de Firebase, inscripción de TOTP y pruebas de navegador |
+| F5-2 (autorizado 2026-12-10) | SDK web de Firebase **13.5.0** (módulos oficiales para navegador, verificados y copiados en el repositorio, redirigidos por un import map autorizado por hash); `inMemoryPersistence`; `connect-src` solo hacia `identitytoolkit` y `securetoken`; **`GET /configuracion-frontend` pública** (`api_key`, `auth_domain` y `project_id`, solo con identity_platform); acceso con correo y contraseña, inscripción inicial y desafío TOTP; `POST /sesiones` solo tras el TOTP; cierre de sesión con CSRF; navegación por rol según `GET /yo`. FastAPI sigue autorizando todo |
+| Pendiente | Verificación con Identity Platform real (flujo TOTP de extremo a extremo, reCAPTCHA desactivado, clave restringida por dominio) y validación visual en varios navegadores |
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

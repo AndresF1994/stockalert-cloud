@@ -75,6 +75,8 @@ Las salvaguardas del código ya probadas son estas:
 - Script `scripts/sql/roles_produccion.sql`, probado en `tests/test_roles_produccion.py`:
   - `stockalert_api`: lectura, alta y modificación de tablas con estado. Solo `SELECT` e `INSERT` en las de trazabilidad, `operacion_auditoria` incluida.
   - `stockalert_admin`: solo `usuario`, `asignacion_rol`, `sesion` (sin crear sesiones), `sede` (lectura) y alta en la auditoría.
+  - `stockalert_publicador` (F4-2, para `sa-publicador-outbox`): `SELECT` del outbox y `UPDATE` solo de `publicado_en`, `intentos`, `siguiente_intento_en` y `ultimo_error`.
+  - `stockalert_consumidor` (F4-3, para `sa-worker-alertas`): lectura de presentaciones, lotes, existencias y umbrales; escritura solo en `alerta` y `evento_procesado`.
   - Ningún rol tiene `DELETE`, `TRUNCATE`, `TRIGGER`, `REFERENCES` ni DDL.
   - La prueba ejecuta ambos servicios con esos roles, comprueba que funcionan y que la auditoría no puede modificarse, borrarse ni truncarse.
 - Autenticación IAM a la base de datos, sin contraseñas. Cada usuario IAM recibe su rol de grupo (`GRANT stockalert_api TO "sa-api-publica@…"`) **[POR VERIFICAR el formato del usuario IAM en Cloud SQL]**.

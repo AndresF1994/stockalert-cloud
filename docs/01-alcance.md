@@ -308,11 +308,11 @@ la sección 8.5 y no deben asumirse.
 
 | ID | Decisión | Bloquea modelo |
 |---|---|---|
-| PN-10 | Canal de alertas: solo en la aplicación o también por correo | No |
+| PN-10 | Canal de alertas: solo en la aplicación o también por correo | **APROBADO 2026-12-10** (§8.20): solo en la aplicación |
 | PN-11 | Retención de la trazabilidad y si se auditan también las consultas | Parcial |
 | PN-12 | Validar las exclusiones sugeridas (sección 5) y los supuestos (sección 9) | No |
 | PT-01 | Versión de Python y si se versiona `.python-version` | No (sí antes de codificar) |
-| PT-03 | Ejecución del publicador del outbox y del consumidor de alertas (necesario si se aprueba PN-03) | No |
+| PT-03 | Ejecución del publicador del outbox y del consumidor de alertas (necesario si se aprueba PN-03) | **APROBADO 2026-12-10** (§8.20) |
 | PT-04 | Autenticación de GitHub Actions en GCP y número de ambientes | No |
 | PT-05 | Infraestructura como código | No |
 | PT-06 | Estructura de `docs/` para los seis apartados académicos | No |
@@ -334,11 +334,11 @@ la sección 8.5 y no deben asumirse.
 
 | ID | Pendiente | Origen | Necesario antes de |
 |---|---|---|---|
-| PN-03.P1 | Días de anticipación del aviso de vencimiento | PN-03 | Implementar alertas (fase 4) |
-| PN-03.P2 | Frecuencia de la conciliación (propuesta: diaria) | PN-03 | Implementar alertas (fase 4) |
+| PN-03.P1 | Días de anticipación del aviso de vencimiento | PN-03 | **APROBADO 2026-12-10** (§8.20): 30 días |
+| PN-03.P2 | Frecuencia de la conciliación (propuesta: diaria) | PN-03 | **APROBADO 2026-12-10** (§8.20): diaria |
 | PN-01.C.P1 | Intervalo de la tarea de expiración (propuesta: 5 minutos) | PN-01.C | Implementar reservas (fase 2) |
-| PN-02.P1 | Permisos por operación que PN-02 no define: ¿quién bloquea y quién desbloquea lotes?, ¿quién administra el catálogo y los umbrales de stock mínimo? | PN-02 | Implementar la autorización (fase 3); no cambia la estructura |
-| PN-06.P1 | Zona horaria de la cadena | PN-06 | Implementar reservas y alertas |
+| PN-02.P1 | Permisos por operación que PN-02 no define: ¿quién bloquea y quién desbloquea lotes?, ¿quién administra el catálogo? (Umbrales de stock mínimo: **APROBADO 2026-12-10**, solo el administrador global, §8.20) | PN-02 | Implementar la autorización (fase 3); no cambia la estructura |
+| PN-06.P1 | Zona horaria de la cadena | PN-06 | **APROBADO 2026-12-10** (§8.20): `America/Bogota` |
 | PN-06.P2 | Responsable de fijar la fecha cuando la etiqueta solo indica mes y año (procedimiento fuera del sistema) | PN-06 | Operación real; no bloquea el desarrollo |
 | PN-09.P1 | ¿Se operan en el MVP los medicamentos de **venta bajo fórmula** (con verificación física fuera del sistema) o se excluyen? La parte de **cadena de frío** quedó aprobada (sección 8.7) | PN-09 | Cargar el catálogo y validar las operaciones |
 
@@ -351,9 +351,9 @@ PN-08.P1 sobre ajustes se aprobó; ver la sección 8.7.)
 | ID | Propuesta | Estado actual del código |
 |---|---|---|
 | PN-02.P1 | Operadores autorizados para **bloquear** lotes de su propia sede; administradores para **desbloquear** y para gestionar catálogo y umbrales | Bloqueo, desbloqueo y catálogo están restringidos provisionalmente al administrador |
-| PN-06.P1 | Zona horaria de la cadena: `America/Bogota` | Es obligatoria en la configuración y no tiene valor por defecto; `America/Bogota` aparece solo como ejemplo y en las pruebas |
-| PN-03.P1 | Avisos de vencimiento con **30 días** de anticipación | Sin implementar (fase 4) |
-| PN-03.P2 | Conciliación **diaria** | Sin implementar (fase 4) |
+| PN-06.P1 | Zona horaria de la cadena: `America/Bogota` | **APROBADO 2026-12-10** (§8.20); valor por defecto de `CHAIN_TIMEZONE` |
+| PN-03.P1 | Avisos de vencimiento con **30 días** de anticipación | **APROBADO 2026-12-10** (§8.20); implementado |
+| PN-03.P2 | Conciliación **diaria** | **APROBADO 2026-12-10** (§8.20); programación documentada en `docs/fase4-eventos-despliegue.md` |
 | PN-01.C.P1 | Revisión de expiraciones **cada 5 minutos** | Existe el servicio de expiración y un comando manual (`python -m scripts.expirar_reservas`, fase 2); su programación con Cloud Scheduler no está implementada |
 
 ### 8.7 Reglas de cierre de la fase 1 [APROBADO 2026-12-08]
@@ -563,6 +563,42 @@ Detalle en `docs/fase3-iam-despliegue.md`. Preparación documental y de código;
 | Servicio privado | `--no-allow-unauthenticated`; `roles/run.invoker` solo para `sa-api-publica` |
 | Base de datos | `scripts/sql/roles_produccion.sql`: sin DELETE, TRUNCATE ni DDL; auditoría solo SELECT e INSERT; probado ejecutando ambos servicios con esos roles |
 | Pendiente | Verificación en GCP real, ingress interno del servicio privado, retención de respaldos y auditoría (PN-11) |
+### 8.19 Eventos y alertas, fase 4
+
+| Bloque | Regla | Estado |
+|---|---|---|
+| F4-1 | La alerta de stock mínimo se abre si **disponible vendible ≤ mínimo** y se cierra si disponible > mínimo o si se elimina el umbral | **APROBADO** (2026-12-10, responsable del proyecto) |
+| F4-1 | Disponible vendible por sede (`app/services/alertas.py`): excluye vencidos, bloqueados, reservados y presentaciones no vendibles (misma definición que `GET /disponibilidad`); sin fila en `stock_minimo` no hay umbral ni alerta | Implementado |
+| F4-1 | Evaluación idempotente por (sede, presentación), serializada con un bloqueo de aviso; nunca modifica inventario ni reservas | Implementado |
+| F4-2 | Publicador del outbox (`app/services/publicador_outbox.py`) con adaptador inyectable: entrega **al menos una vez** (marca publicado solo tras la confirmación del transporte; un fallo posterior produce un duplicado, nunca una pérdida), `FOR UPDATE SKIP LOCKED` para instancias concurrentes, reintentos sin límite con espera exponencial acotada (30 s a 1 h) y sin orden global garantizado. Migración `0004` (columnas nuevas) | Implementado; transporte y ejecución pendientes de PT-03 |
+| F4-2 | Rol de BD `stockalert_publicador`: solo lee el outbox y actualiza sus columnas de estado | Implementado (`scripts/sql/roles_produccion.sql`) |
+| F4-3 | Consumidor independiente del transporte (`app/services/consumidor_eventos.py`): reevalúa el stock mínimo de los pares (sede, presentación) afectados por `INVENTARIO_ACTUALIZADO`, `RESERVA_*` y `LOTE_BLOQUEADO`/`LOTE_DESBLOQUEADO` | Implementado |
+| F4-3 | Idempotencia: el id del evento se registra en `evento_procesado` (migración `0005`) en la misma transacción que su efecto; duplicados y copias concurrentes no repiten nada; un fallo deshace también el registro y permite el reintento. Tipos no admitidos: `IGNORADO`. Mensajes mal formados: `EventoInvalido` (no reintentar) | Implementado |
+| F4-3 | El desbloqueo de un lote emite `LOTE_DESBLOQUEADO` (antes no dejaba evento, contra PN-03) | Implementado |
+| F4-3 | Rol de BD `stockalert_consumidor`: lee inventario y umbrales; solo escribe `alerta` y `evento_procesado` | Implementado |
+| F4-4 | Alerta de vencimiento por existencia (sede, lote): abierta mientras haya unidades **físicas** (incluidas bloqueadas y reservadas) y `vencimiento − hoy ≤ ALERTA_VENCIMIENTO_DIAS` con el reloj de la BD (incluye lotes ya vencidos, PN-06); se cierra al quedar sin unidades físicas en la sede | **APROBADO 2026-12-10**; implementado |
+| F4-4 | **Cierre por corrección de fecha:** la alerta también se cierra cuando una corrección válida de la fecha de vencimiento (PN-07, `CORREGIR_VENCIMIENTO_LOTE`, solo administrador y auditada) sitúa el lote fuera de la ventana de 30 días. La alerta no se borra: queda `CERRADA` con el detalle del cierre (historial conservado). La corrección no emite evento: el cierre ocurre en la siguiente conciliación diaria | **APROBADO 2026-12-10**; implementado y probado |
+| F4-4 | `ALERTA_VENCIMIENTO_DIAS` = 30 por defecto (PN-03.P1 aprobado) | Implementado |
+| F4-4 | Conciliación (`app/services/conciliacion.py`, `python -m scripts.conciliar_alertas`): recorre umbrales, existencias y alertas abiertas sin depender de eventos; una transacción por objeto; segura en paralelo. Ejecución diaria (PN-03.P2 aprobado). Usa el rol `stockalert_consumidor` | Implementado |
+| F4-5 | `GET /sedes/{id}/alertas` (filtros `estado`, `tipo`, `limite`) y `GET /sedes/{id}/umbrales`: administrador y operadores de esa sede (misma regla que C1) | Implementado |
+| F4-5 | `PUT /sedes/{id}/umbrales/{presentacion}`: solo el administrador global (PN-02.P1 aprobado para umbrales); reevalúa la alerta en la misma transacción y se audita (`UMBRAL_STOCK_MINIMO_FIJADO`) | Implementado |
+| F4-5 | Sin cierre manual de alertas (no hay regla aprobada) ni eliminación de umbrales (el rol de BD no tiene DELETE); sin correo (PN-10 aprobado: solo en la aplicación) | Decisión de implementación |
+| F4-6 | Adaptadores Pub/Sub (`app/eventos/pubsub.py`): publicación por la API REST con ADC y traducción de mensajes push a códigos HTTP; diseño de Cloud Run, IAM/OIDC, Scheduler, reintentos, mensajes fallidos, retención y costes en `docs/fase4-eventos-despliegue.md` | Preparado, sin desplegar |
+| Pendiente | Retención de `outbox_evento`, `evento_procesado` y alertas cerradas (PN-11); sin borrados automáticos. Los cambios de catálogo no emiten eventos: los cubre la conciliación diaria | Pendiente |
+
+### 8.20 Decisiones de la fase 4 [APROBADO 2026-12-10]
+
+| ID | Decisión |
+|---|---|
+| PN-03.P1 | Alertas de vencimiento desde **30 días** antes (`ALERTA_VENCIMIENTO_DIAS=30`) |
+| PN-03.P2 | Conciliación **diaria** (Cloud Scheduler) |
+| PN-10 | Alertas **solo dentro de StockAlert Cloud** en el MVP; sin correo |
+| PN-02.P1 (parcial) | Solo el **administrador global** modifica umbrales de stock mínimo. Bloqueo, desbloqueo y catálogo siguen pendientes (restricción provisional al administrador) |
+| PN-06.P1 | Zona horaria oficial **America/Bogota** |
+| PT-03 | Publicador: **Cloud Run Job** programado **cada 5 minutos** con Cloud Scheduler. Consumidor: **Cloud Run privado** con **Pub/Sub push autenticado** (OIDC + IAM) |
+| Vencimiento | Por (sede, lote); cuenta toda existencia **física** (disponible, bloqueada y reservada); alerta abierta si quedan unidades y el vencimiento está dentro de 30 días o ya pasó; se cierra cuando el lote no tiene unidades físicas en esa sede; fechas en la zona aprobada |
+| Stock mínimo | Sin cambios: alerta cuando disponible vendible ≤ umbral |
+| Corrección de fecha | Una corrección auditada (PN-07) que sitúe el lote fuera de la ventana de 30 días cierra su alerta en la siguiente conciliación diaria, conservando el historial |
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

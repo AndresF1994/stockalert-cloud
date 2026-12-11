@@ -74,7 +74,8 @@ class Idempotencia(Base):
 
 class OutboxEvento(Base):
     """Transactional Outbox: se escribe en la misma transacción que el cambio de
-    negocio; un publicador (PT-03, pendiente) lo envía a Pub/Sub."""
+    negocio; el publicador (app/services/publicador_outbox.py, F4-2) lo envía
+    después. Su modalidad de ejecución sigue pendiente (PT-03)."""
 
     __tablename__ = "outbox_evento"
 
@@ -88,6 +89,8 @@ class OutboxEvento(Base):
     creado_en: Mapped[datetime] = marca_tiempo()
     publicado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     intentos: Mapped[int] = mapped_column(Integer, server_default="0")
+    siguiente_intento_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ultimo_error: Mapped[str | None] = mapped_column(String(120))
 
     __table_args__ = (
         CheckConstraint("intentos >= 0", name="intentos_no_negativos"),
@@ -96,6 +99,22 @@ class OutboxEvento(Base):
             "creado_en",
             postgresql_where=text("publicado_en IS NULL"),
         ),
+    )
+
+
+class EventoProcesado(Base):
+    """F4-3: eventos ya aplicados por el consumidor (desduplicación). Se inserta
+    en la misma transacción que el efecto del evento."""
+
+    __tablename__ = "evento_procesado"
+
+    evento_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    tipo_evento: Mapped[str] = mapped_column(String(80))
+    resultado: Mapped[str] = mapped_column(String(20))
+    procesado_en: Mapped[datetime] = marca_tiempo()
+
+    __table_args__ = (
+        CheckConstraint("resultado IN ('PROCESADO', 'IGNORADO')", name="resultado_valido"),
     )
 
 

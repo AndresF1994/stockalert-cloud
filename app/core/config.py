@@ -49,6 +49,7 @@ def variables_cloud_run_presentes(entorno: Mapping[str, str] | None = None) -> l
 
 
 # URL de un servicio de Cloud Run: https, host sin usuario/contraseña, sin ?/#.
+_PATRON_CUENTA_SERVICIO = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\.iam\.gserviceaccount\.com$")
 _PATRON_URL_SERVICIO = re.compile(r"^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$")
 
 
@@ -65,8 +66,8 @@ class Settings(BaseSettings):
     # Conexión SQLAlchemy, p. ej. postgresql+psycopg://usuario:clave@host:5432/bd
     database_url: str
 
-    # PN-06.P1 (PENDIENTE): zona horaria única de la cadena. Sin valor por defecto.
-    chain_timezone: str
+    # PN-06.P1 (APROBADO 2026-12-10): zona horaria oficial de la cadena.
+    chain_timezone: str = "America/Bogota"
 
     # Entorno de ejecución. En "cloud" no se permite la autenticación de desarrollo.
     environment: Literal["local", "test", "cloud"] = "local"
@@ -93,12 +94,22 @@ class Settings(BaseSettings):
     admin_service_url: str | None = None
     admin_service_audience: str | None = None
 
+    # Fase 4 (PT-03, APROBADO 2026-12-10): tema de Pub/Sub del publicador
+    # (Cloud Run Job) y protección del consumidor push (Cloud Run privado):
+    # audiencia del token OIDC y cuenta de servicio de la suscripción push.
+    pubsub_tema_eventos: str | None = None
+    pubsub_push_audiencia: str | None = None
+    pubsub_push_cuenta_servicio: str | None = None
+
     # PN-01 (APROBADO): vigencia de la reserva = 24 horas desde su creación.
     reserva_vigencia_horas: int = Field(default=24, ge=1)
 
     # PT-02 (APROBADO): espera máxima por bloqueos y reintentos ante interbloqueo.
     lock_timeout_ms: int = Field(default=5000, ge=100)
     reintentos_interbloqueo: int = Field(default=1, ge=0, le=3)
+
+    # PN-03.P1 (APROBADO 2026-12-10): aviso de vencimiento desde 30 días antes.
+    alerta_vencimiento_dias: int = Field(default=30, ge=0, le=3650)
 
     @field_validator("chain_timezone")
     @classmethod
@@ -110,7 +121,8 @@ class Settings(BaseSettings):
         return valor
 
     @field_validator("gcp_project_id", "firebase_auth_emulator_host", "admin_service_url",
-                     "admin_service_audience", mode="before")
+                     "admin_service_audience", "pubsub_tema_eventos", "pubsub_push_audiencia",
+                     "pubsub_push_cuenta_servicio", mode="before")
     @classmethod
     def _vacio_es_none(cls, valor: object) -> object:
         if isinstance(valor, str):
@@ -161,6 +173,14 @@ class Settings(BaseSettings):
                 raise ValueError(f"{nombre.upper()} debe ser una URL https:// sin credenciales, consulta ni fragmento.")
         if self.admin_service_url and self.auth_mode != AUTH_MODE_IDENTITY_PLATFORM:
             raise ValueError("ADMIN_SERVICE_URL requiere AUTH_MODE=identity_platform.")
+
+        # 5) Fase 4: consumidor push solo con audiencia HTTPS y una cuenta de
+        #    servicio de GCP explícita.
+        if self.pubsub_push_audiencia is not None and not _PATRON_URL_SERVICIO.fullmatch(self.pubsub_push_audiencia):
+            raise ValueError("PUBSUB_PUSH_AUDIENCIA debe ser una URL https:// sin credenciales, consulta ni fragmento.")
+        if (self.pubsub_push_cuenta_servicio is not None
+                and not _PATRON_CUENTA_SERVICIO.fullmatch(self.pubsub_push_cuenta_servicio)):
+            raise ValueError("PUBSUB_PUSH_CUENTA_SERVICIO debe ser una cuenta de servicio de GCP.")
         return self
 
     @property

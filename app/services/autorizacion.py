@@ -109,6 +109,14 @@ def exigir_lectura_reserva(actor: Actor, sede_solicitante_id: int, sede_recogida
     raise PermisoDenegado("El usuario no está autorizado para consultar esta reserva.")
 
 
+def exigir_admin_global(actor: Actor, accion: str) -> None:
+    """Operaciones reservadas al administrador global por una regla APROBADA
+    (p. ej. umbrales de stock mínimo, PN-02.P1 aprobado 2026-12-10)."""
+    if actor.es_admin:
+        return
+    raise PermisoDenegado(f"Solo el administrador global puede {accion}.")
+
+
 def exigir_admin_provisional(actor: Actor, accion: str) -> None:
     """PN-02.P1 pendiente: restricción provisional a administrador."""
     if actor.es_admin:

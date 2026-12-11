@@ -22,13 +22,21 @@ BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'stockalert_admin') THEN
         CREATE ROLE stockalert_admin NOLOGIN NOINHERIT;
     END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'stockalert_publicador') THEN
+        CREATE ROLE stockalert_publicador NOLOGIN NOINHERIT;
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'stockalert_consumidor') THEN
+        CREATE ROLE stockalert_consumidor NOLOGIN NOINHERIT;
+    END IF;
 END
 $$;
 
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-GRANT USAGE ON SCHEMA public TO stockalert_api, stockalert_admin;
-REVOKE ALL ON ALL TABLES IN SCHEMA public FROM stockalert_api, stockalert_admin;
-REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM stockalert_api, stockalert_admin;
+GRANT USAGE ON SCHEMA public TO stockalert_api, stockalert_admin, stockalert_publicador, stockalert_consumidor;
+REVOKE ALL ON ALL TABLES IN SCHEMA public
+    FROM stockalert_api, stockalert_admin, stockalert_publicador, stockalert_consumidor;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public
+    FROM stockalert_api, stockalert_admin, stockalert_publicador, stockalert_consumidor;
 
 -- ------------------------------------------------------------ servicio público
 -- Catálogos fijos, sedes e identidades: solo lectura.
@@ -50,3 +58,17 @@ GRANT SELECT ON sede TO stockalert_admin;
 GRANT SELECT, INSERT, UPDATE ON usuario, asignacion_rol TO stockalert_admin;
 GRANT SELECT, UPDATE ON sesion TO stockalert_admin;  -- validar y revocar, nunca crear
 GRANT SELECT, INSERT ON operacion_auditoria TO stockalert_admin;
+
+-- ------------------------------------------------------------ publicador del outbox (F4-2)
+-- Solo lee el outbox y actualiza las columnas de estado de publicación; nunca
+-- cambia el contenido del evento ni lo borra. Modalidad de ejecución: PT-03.
+REVOKE UPDATE ON outbox_evento FROM stockalert_publicador;
+GRANT SELECT ON outbox_evento TO stockalert_publicador;
+GRANT UPDATE (publicado_en, intentos, siguiente_intento_en, ultimo_error) ON outbox_evento TO stockalert_publicador;
+
+-- ------------------------------------------------------------ consumidor de eventos (F4-3)
+-- Lee inventario y umbrales, abre y cierra alertas y registra los eventos
+-- procesados (desduplicación). Nunca modifica inventario, reservas ni el outbox.
+GRANT SELECT ON presentacion, lote, existencia, stock_minimo TO stockalert_consumidor;
+GRANT SELECT, INSERT, UPDATE ON alerta TO stockalert_consumidor;
+GRANT SELECT, INSERT ON evento_procesado TO stockalert_consumidor;

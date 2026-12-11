@@ -13,6 +13,9 @@ import { crearVistaInicioSesion } from "./vistas/inicio-sesion.js";
 import { vistaError, vistaNoEncontrada, vistaSinPermiso } from "./vistas/mensajes.js";
 import { vistaInventario } from "./vistas/inventario.js";
 import { vistaMovimientos } from "./vistas/movimientos.js";
+import { vistaReservas } from "./vistas/reservas.js";
+import { vistaAlertas } from "./vistas/alertas.js";
+import { vistaEmpleados } from "./vistas/empleados.js";
 import { vistaMiSede, vistaSedes } from "./vistas/sedes.js";
 import { crearVistaSesiones } from "./vistas/sesiones.js";
 
@@ -86,6 +89,9 @@ const enrutador = crearEnrutador({
     "/catalogo": vistaCatalogo,
     "/inventario": vistaInventario,
     "/movimientos": vistaMovimientos,
+    "/reservas": vistaReservas,
+    "/alertas": vistaAlertas,
+    "/empleados": vistaEmpleados,
     "/sesiones": crearVistaSesiones({ alCerrarTodas: async () => salir("Se cerraron todas tus sesiones.") }),
   },
   porDefecto: RUTA_INICIO,

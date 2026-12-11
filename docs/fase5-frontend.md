@@ -1,6 +1,6 @@
-# Fase 5 — Frontend (F5-1: base · F5-2: autenticación · F5-3: inventarios)
+# Fase 5 — Frontend (F5-1 a F5-7)
 
-Estado: **F5-1** (PR #7) y **F5-2** (PR #8) integrados. **F5-3 implementado**, pendiente de revisión. Tecnología confirmada: HTML5,
+Estado: **F5-1** (PR #7), **F5-2** (PR #8) y **F5-3** (PR #9) integrados. **F5-4 a F5-7 implementados**, pendientes de revisión. Tecnología confirmada: HTML5,
 CSS3 y JavaScript con ES Modules, sin frameworks de frontend ni dependencias nuevas.
 
 ## 1. Arquitectura
@@ -177,7 +177,7 @@ Solo usa la API existente; una prueba exige que cada llamada del frontend exista
 
 **Limitaciones (sin decisión de negocio ni endpoint):**
 - **Motivos de ajuste:** no hay endpoint que los liste. El frontend usa la lista cerrada aprobada (PN-08) y una prueba exige que coincida con la tabla `motivo_ajuste`.
-- **Ajuste con liberación:** el operador escribe los identificadores de las reservas a cancelar. No hay un listado de reservas por sede (pendiente para F5-4).
+- **Ajuste con liberación:** el operador escribe los identificadores de las reservas a cancelar; desde F5-4 puede consultarlos en «Reservas».
 - **Lotes:** se registran con las entradas; no hay formulario aparte para `POST /lotes`. La corrección de vencimiento (`PATCH /lotes/{id}/vencimiento`, PN-07) no está en la interfaz.
 - **Permisos provisionales:** el catálogo y el bloqueo de lotes siguen restringidos al administrador hasta que se decida PN-02.P1.
 
@@ -189,9 +189,70 @@ Solo usa la API existente; una prueba exige que cada llamada del frontend exista
 - En Chrome headless, el grafo completo de módulos carga bajo la CSP.
 - **Pendiente:** validación visual con sesión real.
 
-## 7. Pendiente
+## 7. F5-4: disponibilidad y reservas
 
-- **Endpoints para fases posteriores:** listado de reservas por sede (F5-4) y catálogo con búsqueda o paginación (F5-3).
+**Único endpoint nuevo de la fase 5 tras F5-2** (autorizado): `GET /reservas`, **solo lectura**.
+- Permisos de D1, aplicados en el servicio (`listar_reservas`):
+  - el operador ve solo las reservas en las que su sede es solicitante o de recogida; otra `sede_id`, o una inexistente, responde 403 sin revelar nada;
+  - el administrador ve todas, o las de una sede.
+- Filtros `estado` y `sede_id`; `limite` de 1 a 200 (50 por defecto); orden: recientes primero.
+- `vencida` se calcula como en D4: el listado nunca expira ni libera reservas.
+- Requiere sesión (la superficie pública no cambia).
+
+**Vista «Reservas»:**
+- **Disponibilidad** comercial por presentación en las tres sedes (`GET /disponibilidad`, C1).
+- **Creación** solo para un operador, desde su sede y sobre otra sede con unidades para venta (D2). Excluye control especial y cadena de frío (PN-09, PN-09.P1). El backend aparta por FEFO durante 24 horas.
+- **Búsqueda** por código (sin distinguir mayúsculas, D5) o por número.
+- **Detalle:** código, estado, cantidad, sedes, creación, expiración, cierre y lotes asignados. Una reserva `ACTIVA` con `vencida=true` se muestra como pendiente de expirar y no ofrece acciones.
+- **Entrega** (operador de la sede de recogida) y **cancelación** (solicitante o recogida), con confirmación (D3).
+- **Idempotencia:** una `Idempotency-Key` por (acción, reserva) que se reutiliza en reintentos. Una entrega repetida con otra clave la rechaza el backend (409 `ESTADO_RESERVA_INVALIDO`); probado: una sola `SALIDA_RESERVA`.
+- **Listado** filtrable por estado y, para el administrador, por sede.
+
+## 8. F5-5: alertas y umbrales
+
+- **Alertas por sede** (`GET /sedes/{id}/alertas`): filtros de estado y tipo en el servidor; muestra el `detalle` registrado por el backend (stock mínimo: disponible y mínimo; vencimiento: fecha, días restantes y unidades).
+- **Sin cierre manual ni otros canales:** las alertas se cierran solas (PN-03) y solo se muestran en la aplicación (PN-10).
+- **Umbrales** (`GET /sedes/{id}/umbrales`): visibles para la sede. `PUT` solo para el administrador global, con confirmación. Muestra la reevaluación devuelta (`ABIERTA`, `CERRADA` o `SIN_CAMBIO`) y el disponible.
+- Lectura con C1: el administrador ve cualquier sede; el operador, la suya.
+
+## 9. F5-6: administración de empleados
+
+- **Solo el administrador global** (sección oculta al operador; el servicio público y el privado lo exigen).
+- **Intermediario:** usa `/administracion/empleados`, que reenvía al servicio privado C9. El navegador **no** llama a Identity Platform para gestionar cuentas ni recibe credenciales. El correo solo viaja al crear la cuenta y no se guarda.
+- **Funciones:**
+  - listado y creación;
+  - cambio de rol o sede (un operador tiene exactamente una sede; un administrador, ninguna);
+  - desactivación y activación;
+  - recuperación de TOTP con método (presencial o videollamada con documento) y referencia interna, tras una verificación fuera de banda y sin bypass de MFA.
+- **Protecciones del backend:** propia cuenta (las acciones ni se ofrecen), último administrador y revocación de sesiones al cambiar el rol, desactivar o recuperar el TOTP (la interfaz lo advierte).
+- **Errores 403, 409 y 503** con mensajes comprensibles; una prueba verifica que cada código traducido existe en el backend.
+- **Identidad sin sincronizar** (503 `IDENTIDAD_NO_SINCRONIZADA` al desactivar): el empleado figura inactivo y la vista ofrece «Repetir desactivación», el reintento idempotente que completa la sincronización.
+
+## 10. F5-7: calidad y cierre
+
+**Comprobado automáticamente** (`tests/test_frontend_*.py`):
+- **Contratos:** cada llamada del frontend existe en el OpenAPI.
+- **Escrituras:** todas pasan por `registrar`, de modo que una recarga fallida no invita a repetirlas; probado un POST correcto seguido de un GET fallido, sin segunda escritura.
+- **Idempotencia:** sin duplicados en entradas, entregas y creación de reservas.
+- **Navegación por rol:** cada sección tiene su vista.
+- **Accesibilidad estática:** cada control tiene etiqueta; avisos con `role=alert/status`; zonas dinámicas con `aria-live`; foco visible, modo oscuro, movimiento reducido y diseño adaptable; el foco pasa al contenido al navegar y a los paneles de detalle.
+- **Seguridad:** sin `innerHTML`, `eval` ni almacenamiento del navegador en las vistas.
+
+**Con simuladores** (no son servicios reales):
+- Identity Platform: `VerificadorSimulado` en las sesiones y `GestorSimulado` en la administración C9.
+- La API y PostgreSQL sí son reales (BD de pruebas).
+
+**Chrome headless:** el grafo completo de módulos carga bajo la CSP y sin errores.
+
+**Falta verificar con Identity Platform y GCP reales:**
+- inicio de sesión con TOTP de extremo a extremo y vistas con datos en un navegador real (móvil y escritorio, teclado y lector de pantalla, Firefox y Safari);
+- administración de empleados contra Identity Platform real (creación, deshabilitación y eliminación de factores);
+- despliegue del servicio privado y de su intermediario en Cloud Run;
+- contraste medido con herramienta (los colores se definieron con contraste alto, pero no se midieron).
+
+## 11. Pendiente
+
+- **Endpoints:** catálogo con búsqueda o paginación (F5-3).
 - **Por verificar manualmente en navegadores reales:**
   - diseño en móvil y escritorio, y uso con teclado;
   - Firefox y Safari (sin Trusted Types);

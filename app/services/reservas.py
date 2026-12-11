@@ -189,6 +189,28 @@ def consultar_reserva_por_codigo(session: Session, actor: Actor, reloj: Reloj, c
     return _consulta(session, actor, reloj, reserva)
 
 
+def listar_reservas(
+    session: Session, actor: Actor, reloj: Reloj, *, sede_id: int | None, estado: str | None, limite: int
+) -> list[ReservaConsultaLeer]:
+    """F5-4: listado de SOLO LECTURA con los permisos de D1.
+
+    - Operador: solo reservas en las que su sede es solicitante o de recogida;
+      `sede_id`, si se indica, debe ser la suya (403 en otro caso, sin revelar nada).
+    - Administrador: todas, o las de `sede_id` (como solicitante o recogida).
+    Sin bloqueos; nunca expira ni libera existencias (D4: `vencida` calculado)."""
+    if not actor.es_admin:
+        if not actor.es_operador or actor.sede_id is None or (sede_id is not None and sede_id != actor.sede_id):
+            raise PermisoDenegado("El usuario no está autorizado para consultar las reservas de esta sede.")
+        sede_id = actor.sede_id
+    consulta = select(Reserva)
+    if sede_id is not None:
+        consulta = consulta.where((Reserva.sede_solicitante_id == sede_id) | (Reserva.sede_recogida_id == sede_id))
+    if estado is not None:
+        consulta = consulta.where(Reserva.estado == estado)
+    filas = session.execute(consulta.order_by(Reserva.creada_en.desc(), Reserva.id.desc()).limit(limite)).scalars()
+    return [_consulta(session, actor, reloj, r) for r in filas]
+
+
 # ------------------------------------------------------------------ crear
 
 

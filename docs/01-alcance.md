@@ -538,6 +538,7 @@ Detalle en `docs/fase3-autenticacion.md` §9.
 | Rutas protegidas | Todas las demás dependen de `obtener_actor`; comprobado automáticamente sobre todo el documento OpenAPI |
 | OpenAPI | Esquemas Bearer, cookie de sesión y CSRF; 401 y 403 en toda ruta protegida; 503 en `POST /sesiones`; sin información sensible |
 | Pendiente | Decidir si `/docs` y `/openapi.json` siguen públicos en producción |
+| Fase 5 (F5-1) | Los archivos estáticos del frontend en `/app/` son públicos, solo de lectura y sin datos. `GET /yo` está protegido (§8.22) |
 
 ### 8.17 Administración privada de identidades, fase 3 (C9)
 
@@ -617,6 +618,18 @@ Detalle en `docs/fase3-iam-despliegue.md`. Preparación documental y de código;
 **No forman parte de PN-11 y siguen PENDIENTES:**
 - los parámetros de Pub/Sub: `retryPolicy`, `maxDeliveryAttempts`, plazo de confirmación y retención de mensajes en temas y suscripciones;
 - la retención de los respaldos de Cloud SQL: días de backups automáticos y de recuperación a un punto en el tiempo, y exportaciones.
+
+### 8.22 Frontend base, fase 5 (F5-1)
+
+Detalle en `docs/fase5-frontend.md`.
+
+| Regla | Comportamiento |
+|---|---|
+| Tecnología | HTML5, CSS3 y JavaScript con ES Modules, sin frameworks de frontend (**confirmado**) |
+| Servicio | Servicio público, en `/app/`, desde `app/static/` (mismo origen). Navegación por hash |
+| `GET /yo` | Protegido con `obtener_actor`. Devuelve solo `usuario_id`, `uid`, `rol` y `sede_id`. El frontend solo oculta opciones |
+| Seguridad | Cabeceras de seguridad y CSP restrictiva en todas las respuestas. `/docs` con una CSP propia por hash. Sin almacenamiento de tokens en el navegador |
+| Pendiente (F5-2) | SDK de Firebase (incluido en el repositorio o desde una CDN), entrega de la configuración pública de Firebase, inscripción de TOTP y pruebas de navegador |
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

@@ -9,7 +9,8 @@ from sqlalchemy import text
 from app.api.deps import CABECERA_CSRF, COOKIE_SESION, METODOS_SEGUROS
 from app.api.manejadores import registrar_manejadores
 from app.api.cliente_admin import ClienteAdministracion, ClienteAdministracionCloudRun
-from app.api.routers import administracion, alertas, catalogo, disponibilidad, reservas, sedes, sesiones
+from app.api.routers import administracion, alertas, catalogo, disponibilidad, reservas, sedes, sesiones, usuario
+from app.api.seguridad_http import montar_frontend, registrar_cabeceras_seguridad, registrar_documentacion
 from app.core.config import AUTH_MODE_DEV, AUTH_MODE_IDENTITY_PLATFORM, Settings, es_entorno_cloud, get_settings
 from app.core.seguridad import VerificadorIdToken
 from app.db.session import crear_engine, crear_session_factory
@@ -74,7 +75,8 @@ def exigir_autenticacion_operativa(
 
 
 # C8: rutas públicas aprobadas (sin credenciales). Cualquier otra ruta de la
-# API depende de `obtener_actor`. /docs y /openapi.json también son públicas.
+# API depende de `obtener_actor`. /docs y /openapi.json también son públicas, y
+# desde F5-1 los archivos estáticos del frontend en /app/ (fuera del OpenAPI).
 RUTAS_PUBLICAS = frozenset({("GET", "/salud"), ("POST", "/sesiones")})
 CABECERA_UID_DEV = "X-Usuario-Uid"  # solo la declara `obtener_actor`
 _ERROR = {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorLeer"}}}}
@@ -188,6 +190,7 @@ def create_app(
         # C8: solo /docs y /openapi.json; sin ReDoc ni redirección OAuth2 (no se usan).
         redoc_url=None,
         swagger_ui_oauth2_redirect_url=None,
+        docs_url=None,  # F5-1: /docs se registra con su propia CSP (registrar_documentacion)
     )
     engine = crear_engine(settings)
     app.state.settings = settings
@@ -197,6 +200,8 @@ def create_app(
     app.state.cliente_admin = cliente_admin
 
     registrar_manejadores(app)
+    registrar_cabeceras_seguridad(app)
+    registrar_documentacion(app)
 
     @app.get("/salud", tags=["sistema"])
     def salud() -> dict[str, str]:
@@ -209,10 +214,13 @@ def create_app(
     app.include_router(disponibilidad.router)
     app.include_router(reservas.router)
     app.include_router(alertas.router)
+    app.include_router(usuario.router)
     if settings.auth_mode == AUTH_MODE_IDENTITY_PLATFORM:
         # C6: las sesiones de servidor solo existen con Identity Platform.
         app.include_router(sesiones.router)
         # C9: intermediario hacia el servicio privado (nunca Identity Platform directo).
         app.include_router(administracion.router)
     _documentar_seguridad(app, settings)
+    # F5-1: frontend estático en /app/ (mismo origen; sin datos ni credenciales).
+    montar_frontend(app)
     return app

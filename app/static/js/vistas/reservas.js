@@ -107,13 +107,17 @@ export async function vistaReservas(contenedor) {
 
   // ---------------------------------------------------------------- búsqueda (D5)
   const zonaDetalle = el("div", { atributos: { "aria-live": "polite" } });
+  // Resultado de entrega o cancelación: fuera del detalle, para que la recarga
+  // del detalle no borre la confirmación de una escritura ya registrada.
+  const zonaAccion = el("div", { atributos: { "aria-live": "polite" } });
+  const verDetalle = (r) => { reemplazar(zonaAccion); mostrarDetalle(r); };
   const buscar = formulario({
     titulo: "Buscar reserva",
     campos: [campo("res-busqueda", "Código o número", entrada({ name: "busqueda", maxlength: 20, autocomplete: "off",
       required: true }), "Ejemplo: R-1A2B3C4D5E o 42.")],
     textoBoton: "Buscar",
     alEnviar: async (form) => {
-      mostrarDetalle(await api.get(rutaBusqueda(valor(form, "busqueda"))));
+      verDetalle(await api.get(rutaBusqueda(valor(form, "busqueda"))));
       return null;
     },
   });
@@ -127,22 +131,28 @@ export async function vistaReservas(contenedor) {
       ["Cerrada", r.cerrada_en ? `${fechaHora(r.cerrada_en)} (${r.motivo_cierre ?? "—"})` : "—"],
       ["Lotes asignados", r.asignaciones.map((a) => `lote #${a.lote_id}: ${a.cantidad}`).join("; ") || "—"],
     ];
-    const zonaAccion = el("div", { atributos: { "aria-live": "polite" } });
     const acciones = [];
-    const accion = (texto, sufijo, pregunta) => boton(texto, async (evento) => {
-      if (!window.confirm(pregunta)) return;
-      const control = evento.currentTarget;
-      control.disabled = true;
+    const zonaBotones = el("div", { clase: "acciones" });
+    // `boton()` no pasa el evento al callback y ya desactiva el botón mientras
+    // dura la acción. Tras una escritura registrada, la reserva dejó de estar
+    // ACTIVA: se retiran las acciones y una pulsación posterior no escribe.
+    let registrada = false;
+    const accion = (texto, sufijo, pregunta) => boton(texto, async () => {
+      if (registrada || !window.confirm(pregunta)) return;
       try {
         const resultado = await registrar(
-          () => enviarIdempotente(operacionPara(`${sufijo}-${r.id}`), `/reservas/${Number(r.id)}/${sufijo}`, {}),
+          async () => {
+            const x = await enviarIdempotente(operacionPara(`${sufijo}-${r.id}`), `/reservas/${Number(r.id)}/${sufijo}`, {});
+            registrada = true;
+            reemplazar(zonaBotones);
+            return x;
+          },
           async () => { mostrarDetalle(await api.get(`/reservas/${Number(r.id)}`)); await cargarListado(); },
           (x) => sufijo === "entrega"
             ? `Reserva ${x.codigo} entregada (salida #${x.movimiento_salida_id}).` : `Reserva ${x.codigo} cancelada.`);
         mostrarResultado(zonaAccion, resultado);
       } catch (error) {
         if (error.estado !== 401) mostrarError(zonaAccion, error);
-        control.disabled = false;
       }
     }, { secundario: sufijo !== "entrega" });
     if (!r.vencida && puedeEntregar(usuario, r)) {
@@ -154,7 +164,8 @@ export async function vistaReservas(contenedor) {
     reemplazar(zonaDetalle, el("section", { clase: "tarjeta" }, el("h2", {}, `Reserva ${r.codigo}`),
       el("dl", { clase: "detalle" }, ...datos.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, String(v))])),
       r.vencida && r.estado === "ACTIVA" ? aviso("La reserva superó su vigencia de 24 horas: no admite entrega ni cancelación.") : null,
-      el("div", { clase: "acciones" }, ...acciones), zonaAccion));
+      zonaBotones));
+    reemplazar(zonaBotones, ...acciones);
     // Accesibilidad: el foco pasa al detalle recién mostrado.
     const encabezado = zonaDetalle.querySelector("h2");
     if (encabezado) { fijarAtributo(encabezado, "tabindex", "-1"); encabezado.focus(); }
@@ -172,7 +183,7 @@ export async function vistaReservas(contenedor) {
     reemplazar(listado, tabla({
       titulo: "Reservas recientes",
       columnas: [
-        { titulo: "Código", valor: (r) => boton(r.codigo, () => mostrarDetalle(r), { secundario: true }) },
+        { titulo: "Código", valor: (r) => boton(r.codigo, () => verDetalle(r), { secundario: true }) },
         { titulo: "Estado", valor: (r) => (r.vencida && r.estado === "ACTIVA" ? "ACTIVA (vencida)" : r.estado) },
         { titulo: "Presentación", valor: (r) => etiquetas.get(r.presentacion_id) ?? r.presentacion_id },
         { titulo: "Cantidad", valor: (r) => r.cantidad },
@@ -190,7 +201,7 @@ export async function vistaReservas(contenedor) {
   }
   for (const f of [filtroEstado, filtroSede]) if (f) f.addEventListener("change", cargarSeguro);
 
-  reemplazar(contenedor, titulo, consultarDisp, zonaDisp, crear, buscar, zonaDetalle,
+  reemplazar(contenedor, titulo, consultarDisp, zonaDisp, crear, buscar, zonaDetalle, zonaAccion,
     el("h2", {}, "Listado"),
     el("div", { clase: "filtros" }, campo("res-filtro-estado", "Estado", filtroEstado),
       filtroSede ? campo("res-filtro-sede", "Sede", filtroSede) : null),

@@ -174,3 +174,110 @@ def test_reglas_de_reservas_con_node(tmp_path: Path):
 def test_escrituras_de_reservas_separan_registro_y_recarga():
     codigo = (JS / "vistas" / "reservas.js").read_text(encoding="utf-8")
     assert codigo.count("registrar(") == 2 and codigo.count("enviarIdempotente(") == 3
+
+
+# ----------------------------------------------------------------- clic real en la vista (regresión)
+
+PRUEBAS_CLIC = r"""
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { botones, hasta, instalarDom, instalarFetch } from "./dom_simulado.mjs";
+
+const body = instalarDom();
+const { fijarUsuario } = await import("./js/estado.js");
+const { vistaReservas } = await import("./js/vistas/reservas.js");
+
+function escenario() {
+  const estado = { reserva: "ACTIVA", fallaGetDetalle: true, fallaPost: false, posts: [] };
+  const reserva = () => ({ id: 7, codigo: "R-ABC", sede_solicitante_id: 1, sede_recogida_id: 2, presentacion_id: 3,
+    cantidad: 2, estado: estado.reserva, creada_en: "2030-01-01T10:00:00Z", expira_en: "2030-01-02T10:00:00Z",
+    cerrada_en: null, motivo_cierre: null, asignaciones: [{ existencia_id: 1, lote_id: 4, cantidad: 2 }], vencida: false });
+  const llamadas = instalarFetch((metodo, url) => {
+    if (metodo === "GET" && url === "/presentaciones") return [200, [{ id: 3, medicamento_id: 1, descripcion: "Caja",
+      concentracion: "500 mg", activa: true, control_especial: false, cadena_frio: false }]];
+    if (metodo === "GET" && url === "/medicamentos") return [200, [{ id: 1, nombre: "Acetaminofén" }]];
+    if (metodo === "GET" && url === "/fabricantes") return [200, []];
+    if (metodo === "GET" && url.startsWith("/reservas?")) return [200, [reserva()]];
+    if (metodo === "GET" && url === "/reservas/7") {
+      return estado.fallaGetDetalle ? [503, { codigo: "NO_DISPONIBLE", mensaje: "Servicio no disponible", detalle: {} }]
+        : [200, reserva()];
+    }
+    if (metodo === "POST" && /^\/reservas\/7\/(entrega|cancelacion)$/.test(url)) {
+      if (estado.fallaPost) { estado.fallaPost = false; return [503, { codigo: "RED", mensaje: "Fallo de red", detalle: {} }]; }
+      estado.posts.push(url);
+      estado.reserva = url.endsWith("entrega") ? "COMPLETADA" : "CANCELADA";
+      return [200, { ...reserva(), movimiento_salida_id: 99 }];
+    }
+    return [404, { codigo: "NO_ENCONTRADO", mensaje: `${metodo} ${url}`, detalle: {} }];
+  });
+  return { estado, llamadas };
+}
+
+async function abrirDetalle(usuario, textoAccion) {
+  fijarUsuario(usuario);
+  const contenedor = document.createElement("main");
+  body.replaceChildren(contenedor);
+  await vistaReservas(contenedor);
+  botones(body, "R-ABC")[0].click();
+  await hasta(() => botones(body, textoAccion).length === 1, `botón ${textoAccion}`);
+  return botones(body, textoAccion)[0];
+}
+
+for (const [accion, texto, usuario, exito] of [
+  ["entrega", "Confirmar entrega", { usuario_id: 20, rol: "OPERADOR", sede_id: 2 }, "entregada (salida #99)"],
+  ["cancelacion", "Cancelar reserva", { usuario_id: 10, rol: "OPERADOR", sede_id: 1 }, "cancelada"],
+]) {
+  test(`${accion}: el clic registra, y con la recarga fallida una segunda pulsación no repite el POST`, async () => {
+    const { estado, llamadas } = escenario();
+    const control = await abrirDetalle(usuario, texto);
+    control.click();
+    await hasta(() => body.textContent.includes("No la repitas"), "aviso de recarga fallida");
+    assert.equal(estado.posts.length, 1);
+    assert.ok(body.textContent.includes(exito), body.textContent);
+    const post = llamadas.find((l) => l.metodo === "POST");
+    assert.ok(post.cabeceras["idempotency-key"].length >= 8);
+    // Segunda pulsación: el botón ya no se ofrece y el antiguo no vuelve a escribir.
+    assert.equal(botones(body, texto).length, 0);
+    control.click();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(estado.posts.length, 1);
+    // «Actualizar datos» solo recarga: muestra el estado final, conserva la confirmación y no escribe.
+    estado.fallaGetDetalle = false;
+    botones(body, "Actualizar datos")[0].click();
+    await hasta(() => !body.textContent.includes("No la repitas"), "recarga correcta");
+    assert.ok(body.textContent.includes(exito) && body.textContent.includes(accion === "entrega" ? "COMPLETADA" : "CANCELADA"));
+    assert.equal(botones(body, texto).length, 0);
+    assert.equal(llamadas.filter((l) => l.metodo === "POST").length, 1);
+  });
+}
+
+test("POST fallido: el botón vuelve a estar disponible y el reintento reutiliza la clave", async () => {
+  const { estado, llamadas } = escenario();
+  estado.fallaPost = true;
+  const control = await abrirDetalle({ usuario_id: 20, rol: "OPERADOR", sede_id: 2 }, "Confirmar entrega");
+  control.click();
+  await hasta(() => body.textContent.includes("Fallo de red") && !control.disabled, "error del POST");
+  assert.equal(botones(body, "Confirmar entrega").length, 1);
+  control.click();
+  await hasta(() => estado.posts.length === 1, "reintento");
+  const claves = llamadas.filter((l) => l.metodo === "POST").map((l) => l.cabeceras["idempotency-key"]);
+  assert.equal(claves.length, 2);
+  assert.equal(claves[0], claves[1]);
+});
+"""
+
+
+def test_entrega_y_cancelacion_con_clic_real(tmp_path: Path):
+    """Regresión: el callback de `boton()` no recibe el evento; las acciones deben
+    funcionar al pulsar y no repetir la escritura si falla la recarga."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js no está disponible")
+    shutil.copytree(JS, tmp_path / "js")
+    shutil.copy(Path(__file__).parent / "node" / "dom_simulado.mjs", tmp_path / "dom_simulado.mjs")
+    (tmp_path / "package.json").write_text('{"type": "module"}', encoding="utf-8")
+    (tmp_path / "clic.test.mjs").write_text(PRUEBAS_CLIC, encoding="utf-8")
+    r = subprocess.run([node, "--test", "--test-reporter=tap", "clic.test.mjs"], cwd=tmp_path,
+                       capture_output=True, text=True, timeout=120, encoding="utf-8")
+    assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
+    assert re.search(r"# pass 3\b", r.stdout) and re.search(r"# fail 0\b", r.stdout), r.stdout[-3000:]

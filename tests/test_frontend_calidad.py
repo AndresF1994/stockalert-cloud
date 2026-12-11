@@ -111,3 +111,18 @@ def test_navegacion_completa_con_node(tmp_path: Path):
                        capture_output=True, text=True, timeout=120, encoding="utf-8")
     assert r.returncode == 0, r.stdout + r.stderr
     assert re.search(r"# pass 2\b", r.stdout) and re.search(r"# fail 0\b", r.stdout), r.stdout
+
+
+def test_los_callbacks_de_boton_no_esperan_el_evento():
+    """`boton()` invoca el callback sin argumentos (vía `conBotonOcupado`): ninguno
+    debe declarar parámetros (regresión del TypeError en entrega y cancelación)."""
+    componentes = (JS / "componentes.js").read_text(encoding="utf-8")
+    assert 'addEventListener("click", () => conBotonOcupado(nodo, alPulsar))' in componentes
+    for archivo in JS.rglob("*.js"):
+        codigo = sin_comentarios(archivo.read_text(encoding="utf-8"))
+        for m in re.finditer(r"\bboton\(", codigo):
+            resto = codigo[m.end():m.end() + 400]
+            callback = re.search(r",\s*(async\s+)?\(([^)]*)\)\s*=>", resto)
+            if callback and callback.start() < resto.find("=>"):
+                assert callback.group(2).strip() == "", (archivo.name, resto[:120])
+        assert "currentTarget" not in codigo, archivo.name

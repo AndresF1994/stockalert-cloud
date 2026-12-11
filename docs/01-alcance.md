@@ -309,7 +309,7 @@ la sección 8.5 y no deben asumirse.
 | ID | Decisión | Bloquea modelo |
 |---|---|---|
 | PN-10 | Canal de alertas: solo en la aplicación o también por correo | **APROBADO 2026-12-10** (§8.20): solo en la aplicación |
-| PN-11 | Retención de la trazabilidad y si se auditan también las consultas | Parcial |
+| PN-11 | Retención de la trazabilidad y si se auditan también las consultas | **APROBADO 2026-12-10** (§8.21): conservación durante todo el MVP, sin eliminaciones automáticas; las consultas ordinarias no se auditan |
 | PN-12 | Validar las exclusiones sugeridas (sección 5) y los supuestos (sección 9) | No |
 | PT-01 | Versión de Python y si se versiona `.python-version` | No (sí antes de codificar) |
 | PT-03 | Ejecución del publicador del outbox y del consumidor de alertas (necesario si se aprueba PN-03) | **APROBADO 2026-12-10** (§8.20) |
@@ -325,8 +325,8 @@ la sección 8.5 y no deben asumirse.
 - **Resueltas (aprobadas el 2026-12-08):** todas las decisiones que bloqueaban
   el modelo (PN-01.A a PN-01.E, PN-02, PN-03, PN-05, PN-07, PN-08, PN-09 y
   PT-02), además de las reglas de comportamiento PN-01.B, PN-04 y PN-06.
-- **Sigue siendo parcialmente bloqueante:** PN-11 (retención de la trazabilidad
-  y auditoría de consultas).
+- **PN-11** (retención de la trazabilidad y auditoría de consultas) quedó
+  aprobada el 2026-12-10 (§8.21).
 - Los parámetros de la sección 8.5 no cambian la estructura, pero deben estar
   definidos antes de implementar las funciones que los usan.
 
@@ -524,7 +524,9 @@ Reutiliza `operacion_auditoria` (inmutable). Detalle en
 | Eventos | Creación, cierre y revocación de sesiones; rechazos de inicio de sesión con identidad verificada (MFA, autenticación no reciente, usuario no habilitado); CSRF rechazado; escrituras denegadas por autorización |
 | Secretos | Nunca tokens, cookies, CSRF, contraseñas ni secretos TOTP; `auditar` rechaza esas claves |
 | Fallos | Éxitos en la misma transacción (sin auditoría no hay operación); rechazos en transacción propia sin alterar la respuesta |
-| Fuera de alcance | Lecturas denegadas y retención (PN-11, PENDIENTE); consulta de la auditoría por API |
+| Fuera de alcance | Auditoría individual de las consultas ordinarias de inventario (PN-11, APROBADO 2026-12-10, establece únicamente que no se auditan); consulta de la auditoría por API |
+| Pendiente | Auditoría de **lecturas denegadas**: cuestión independiente de PN-11, **todavía no decidida** (ni aprobada ni prohibida). Hoy solo se auditan las escrituras denegadas |
+| Retención | Conservación de `operacion_auditoria` durante todo el MVP, sin eliminaciones automáticas (PN-11, §8.21) |
 
 ### 8.16 Superficie pública y OpenAPI, fase 3 (C8)
 
@@ -562,7 +564,7 @@ Detalle en `docs/fase3-iam-despliegue.md`. Preparación documental y de código;
 | Gestión de cuentas | `users.create`, `users.update` y `users.delete` solo para `sa-admin-identidades` |
 | Servicio privado | `--no-allow-unauthenticated`; `roles/run.invoker` solo para `sa-api-publica` |
 | Base de datos | `scripts/sql/roles_produccion.sql`: sin DELETE, TRUNCATE ni DDL; auditoría solo SELECT e INSERT; probado ejecutando ambos servicios con esos roles |
-| Pendiente | Verificación en GCP real, ingress interno del servicio privado, retención de respaldos y auditoría (PN-11) |
+| Pendiente | Verificación en GCP real, ingress interno del servicio privado y retención de respaldos de Cloud SQL (no forma parte de PN-11). La retención de la auditoría está decidida (PN-11, §8.21) |
 ### 8.19 Eventos y alertas, fase 4
 
 | Bloque | Regla | Estado |
@@ -584,7 +586,8 @@ Detalle en `docs/fase3-iam-despliegue.md`. Preparación documental y de código;
 | F4-5 | `PUT /sedes/{id}/umbrales/{presentacion}`: solo el administrador global (PN-02.P1 aprobado para umbrales); reevalúa la alerta en la misma transacción y se audita (`UMBRAL_STOCK_MINIMO_FIJADO`) | Implementado |
 | F4-5 | Sin cierre manual de alertas (no hay regla aprobada) ni eliminación de umbrales (el rol de BD no tiene DELETE); sin correo (PN-10 aprobado: solo en la aplicación) | Decisión de implementación |
 | F4-6 | Adaptadores Pub/Sub (`app/eventos/pubsub.py`): publicación por la API REST con ADC y traducción de mensajes push a códigos HTTP; diseño de Cloud Run, IAM/OIDC, Scheduler, reintentos, mensajes fallidos, retención y costes en `docs/fase4-eventos-despliegue.md` | Preparado, sin desplegar |
-| Pendiente | Retención de `outbox_evento`, `evento_procesado` y alertas cerradas (PN-11); sin borrados automáticos. Los cambios de catálogo no emiten eventos: los cubre la conciliación diaria | Pendiente |
+| PN-11 | `outbox_evento`, `evento_procesado` y `alerta` (incluidas las cerradas) se conservan durante todo el MVP; sin eliminaciones automáticas (§8.21) | **APROBADO 2026-12-10** |
+| Nota | Los cambios de catálogo no emiten eventos: los cubre la conciliación diaria | Implementado |
 
 ### 8.20 Decisiones de la fase 4 [APROBADO 2026-12-10]
 
@@ -599,6 +602,21 @@ Detalle en `docs/fase3-iam-despliegue.md`. Preparación documental y de código;
 | Vencimiento | Por (sede, lote); cuenta toda existencia **física** (disponible, bloqueada y reservada); alerta abierta si quedan unidades y el vencimiento está dentro de 30 días o ya pasó; se cierra cuando el lote no tiene unidades físicas en esa sede; fechas en la zona aprobada |
 | Stock mínimo | Sin cambios: alerta cuando disponible vendible ≤ umbral |
 | Corrección de fecha | Una corrección auditada (PN-07) que sitúe el lote fuera de la ventana de 30 días cierra su alerta en la siguiente conciliación diaria, conservando el historial |
+
+### 8.21 Retención de la trazabilidad y auditoría de consultas (PN-11) [APROBADO 2026-12-10]
+
+| Regla | Decisión |
+|---|---|
+| Conservación | Durante **todo el MVP** se conservan todos los registros de `outbox_evento`, `evento_procesado`, `alerta` (abiertas y cerradas) y `operacion_auditoria` |
+| Eliminaciones | **Ninguna eliminación automática** (ni purgas programadas ni tareas de limpieza). Los roles de la aplicación siguen sin `DELETE` ni `TRUNCATE` |
+| Consultas | Las consultas ordinarias de inventario **no se auditan individualmente** |
+| Auditoría vigente | Se mantiene la auditoría de negocio y de seguridad ya implementada (§8.15, §8.17 y fase 4), sin cambios |
+| Seguimiento | **Revisión mensual** del crecimiento de esas tablas y del almacenamiento de PostgreSQL (Cloud SQL) |
+| Infraestructura | Durante el MVP no se incorporan recursos adicionales ni procesos de archivado o purga para la retención. No impide optimizaciones futuras de PostgreSQL |
+
+**No forman parte de PN-11 y siguen PENDIENTES:**
+- los parámetros de Pub/Sub: `retryPolicy`, `maxDeliveryAttempts`, plazo de confirmación y retención de mensajes en temas y suscripciones;
+- la retención de los respaldos de Cloud SQL: días de backups automáticos y de recuperación a un punto en el tiempo, y exportaciones.
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

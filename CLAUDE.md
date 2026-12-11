@@ -261,7 +261,7 @@ Detalle en `docs/01-alcance.md` §8.8.
   de cadena de frío ya está aprobada.
 - **PN-02.P1:** permisos por operación que PN-02 no define: bloqueo y desbloqueo
   de lotes y catálogo (los umbrales ya están aprobados).
-- **PN-11 y PN-12**, y las decisiones técnicas PT-01 y PT-04 a PT-09
+- **PN-12**, y las decisiones técnicas PT-01 y PT-04 a PT-09
   (`docs/01-alcance.md` §8.3).
 
 ## 5. Seguridad [APROBADO salvo indicación]
@@ -351,7 +351,16 @@ Detalle en `docs/01-alcance.md` §8.8.
   (`scripts/publicar_outbox.py`) y consumidor push en el servicio PRIVADO
   `app/worker/` (OIDC verificado en la aplicación, falla cerrada sin
   configuración, ACK solo tras el commit). El servicio público nunca importa
-  `app.worker` ni expone el endpoint push. Sin borrados automáticos (PN-11).
+  `app.worker` ni expone el endpoint push.
+- **Retención [APROBADO 2026-12-10, PN-11]** (`docs/01-alcance.md` §8.21):
+  `outbox_evento`, `evento_procesado`, `alerta` y `operacion_auditoria` se
+  conservan durante todo el MVP. Durante el MVP académico no se implementan
+  purgas o eliminaciones automáticas ni infraestructura adicional de retención;
+  una decisión posterior al MVP podrá revisarlo. No auditar individualmente las
+  consultas ordinarias de inventario; mantener la auditoría de negocio y
+  seguridad existente. Revisión mensual del crecimiento. La auditoría de
+  lecturas denegadas es una cuestión independiente, aún no decidida. Siguen pendientes los parámetros
+  de Pub/Sub y la retención de respaldos de Cloud SQL (no forman parte de PN-11).
 - **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
   §8.9):
   - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las

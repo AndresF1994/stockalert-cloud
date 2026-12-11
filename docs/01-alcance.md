@@ -632,6 +632,8 @@ Detalle en `docs/fase5-frontend.md`.
 | Seguridad | Cabeceras de seguridad y CSP restrictiva en todas las respuestas. `/docs` con una CSP propia por hash. Sin almacenamiento de tokens en el navegador |
 | F5-2 (autorizado 2026-12-10) | SDK web de Firebase **13.5.0** (módulos oficiales para navegador, verificados y copiados en el repositorio, redirigidos por un import map autorizado por hash); `inMemoryPersistence`; `connect-src` solo hacia `identitytoolkit` y `securetoken`; **`GET /configuracion-frontend` pública** (`api_key`, `auth_domain` y `project_id`, solo con identity_platform); acceso con correo y contraseña, inscripción inicial y desafío TOTP; `POST /sesiones` solo tras el TOTP; cierre de sesión con CSRF; navegación por rol según `GET /yo`. FastAPI sigue autorizando todo |
 | Pendiente | Verificación con Identity Platform real (flujo TOTP de extremo a extremo, reCAPTCHA desactivado, clave restringida por dominio) y validación visual en varios navegadores |
+| F5-3 | Catálogo (crear solo el administrador), inventario por sede y lote, movimientos (entradas, salidas con sugerencia FEFO y ajustes PN-08) con `Idempotency-Key` por operación lógica, y bloqueo y desbloqueo (solo el administrador). Solo usa la API existente, sin cambios de reglas ni permisos |
+| Limitaciones F5-3 | No hay endpoint que liste los motivos de ajuste (se usa la lista PN-08, verificada contra la BD) ni reservas por sede (las reservas a cancelar se indican por identificador). PN-02.P1 sigue pendiente |
 
 ## 9. Supuestos (pendientes de validación, PN-12)
 

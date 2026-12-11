@@ -1,6 +1,6 @@
-# Fase 5 — Frontend (F5-1: base · F5-2: autenticación)
+# Fase 5 — Frontend (F5-1: base · F5-2: autenticación · F5-3: inventarios)
 
-Estado: **F5-1 integrado** (PR #7). **F5-2 implementado**, pendiente de revisión. Tecnología confirmada: HTML5,
+Estado: **F5-1** (PR #7) y **F5-2** (PR #8) integrados. **F5-3 implementado**, pendiente de revisión. Tecnología confirmada: HTML5,
 CSS3 y JavaScript con ES Modules, sin frameworks de frontend ni dependencias nuevas.
 
 ## 1. Arquitectura
@@ -152,7 +152,43 @@ Siguen igual:
 
 **Riesgo conocido:** `firebase-app` guarda un registro diario de "heartbeat" en IndexedDB (fecha y agente de usuario, **sin tokens ni credenciales**). No se puede desactivar sin modificar el SDK.
 
-## 6. Pendiente
+## 6. F5-3: catálogo, inventarios y movimientos
+
+Solo usa la API existente; una prueba exige que cada llamada del frontend exista en el OpenAPI. No cambia reglas de negocio, FEFO, concurrencia, transacciones ni permisos.
+
+| Sección | Funciones | Permisos (los aplica el backend) |
+|---|---|---|
+| Catálogo | Medicamentos (búsqueda por `texto`), presentaciones (filtro por medicamento), fabricantes y lotes (filtro por presentación). Formularios para crear medicamentos, presentaciones y fabricantes | Lectura: todos. Creación: **solo el administrador** (PN-02.P1 provisional) |
+| Inventario | Existencias por (sede, lote) con estado, vencimiento y cantidades física, reservada, disponible y para venta. Filtros por presentación y agotados (en el servidor) y por estado y texto (en el cliente). **Bloqueo y desbloqueo** con motivo y confirmación; muestra las reservas canceladas (PN-01.A) | Administrador: cualquier sede. Operador: solo la suya (C1). Bloqueo y desbloqueo: **solo el administrador** (PN-02.P1 provisional) |
+| Movimientos | Historial (50 últimos). **Entradas** con varias líneas. **Salidas** con el lote real elegido por el operador y una **sugerencia FEFO** del backend que se puede aplicar (PN-04). **Ajustes** con motivo de la lista cerrada, observación y reservas a cancelar (PN-08) | Administrador u operador de la sede (`exigir_operacion_en_sede`) |
+
+**Formularios:**
+- Validan el formato de `app/schemas/inventario.py` antes de enviar (`js/movimientos-datos.js`): enteros positivos, fecha completa (PN-06), sin lotes repetidos, ajuste distinto de cero y reservas solo en ajustes negativos.
+- Piden confirmación en salidas, ajustes, bloqueos y entradas.
+- Desactivan el botón durante el envío y muestran el `ErrorLeer` del backend.
+- Tras un éxito, recargan las existencias y el historial desde la API, sin calcular cantidades en el cliente.
+
+**Idempotencia** (`js/idempotencia.js`):
+- Hay una clave `Idempotency-Key` por operación lógica.
+- Se **reutiliza** si se reintenta exactamente la misma petición; un cuerpo distinto genera otra clave, y la clave se descarta tras el éxito.
+- No se admite un segundo envío mientras hay uno en curso.
+- El backend deduplica con `Idempotent-Replayed` (probado: el mismo movimiento no se duplica).
+
+**Limitaciones (sin decisión de negocio ni endpoint):**
+- **Motivos de ajuste:** no hay endpoint que los liste. El frontend usa la lista cerrada aprobada (PN-08) y una prueba exige que coincida con la tabla `motivo_ajuste`.
+- **Ajuste con liberación:** el operador escribe los identificadores de las reservas a cancelar. No hay un listado de reservas por sede (pendiente para F5-4).
+- **Lotes:** se registran con las entradas; no hay formulario aparte para `POST /lotes`. La corrección de vencimiento (`PATCH /lotes/{id}/vencimiento`, PN-07) no está en la interfaz.
+- **Permisos provisionales:** el catálogo y el bloqueo de lotes siguen restringidos al administrador hasta que se decida PN-02.P1.
+
+**Pruebas:**
+- `tests/test_frontend_inventarios.py` comprueba:
+  - con Node y datos simulados: la idempotencia, los cuerpos de las peticiones y las validaciones;
+  - los contratos con el OpenAPI y los motivos frente a la BD;
+  - con la API real de pruebas: entrada reintentada sin duplicar, FEFO, salida, ajustes, roles, CSRF, bloqueo y catálogo.
+- En Chrome headless, el grafo completo de módulos carga bajo la CSP.
+- **Pendiente:** validación visual con sesión real.
+
+## 7. Pendiente
 
 - **Endpoints para fases posteriores:** listado de reservas por sede (F5-4) y catálogo con búsqueda o paginación (F5-3).
 - **Por verificar manualmente en navegadores reales:**

@@ -10,6 +10,10 @@ export const SECCIONES = Object.freeze([
   { ruta: RUTA_INICIO, texto: "Inicio", roles: [ROLES.ADMINISTRADOR, ROLES.OPERADOR] },
   { ruta: "/sedes", texto: "Sedes", roles: [ROLES.ADMINISTRADOR] },
   { ruta: "/mi-sede", texto: "Mi sede", roles: [ROLES.OPERADOR] },
+  // F5-3: el operador solo opera y consulta su sede (el backend lo exige).
+  { ruta: "/catalogo", texto: "Catálogo", roles: [ROLES.ADMINISTRADOR, ROLES.OPERADOR] },
+  { ruta: "/inventario", texto: "Inventario", roles: [ROLES.ADMINISTRADOR, ROLES.OPERADOR] },
+  { ruta: "/movimientos", texto: "Movimientos", roles: [ROLES.ADMINISTRADOR, ROLES.OPERADOR] },
   { ruta: "/sesiones", texto: "Mis sesiones", roles: [ROLES.ADMINISTRADOR, ROLES.OPERADOR] },
 ]);
 

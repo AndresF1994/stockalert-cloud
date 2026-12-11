@@ -81,3 +81,22 @@
   .tabla-adaptable td { display: grid; grid-template-columns: 9rem 1fr; border: 0; padding: 0.25rem 0.5rem; }
   .tabla-adaptable td[data-titulo]::before { content: attr(data-titulo); font-weight: 600; }
 }
+
+/* F5-3: catálogo, inventario y movimientos. */
+.pestanas { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
+.pestanas [aria-pressed="true"] { background: var(--color-primario); color: var(--color-primario-texto); }
+.filtros { display: grid; gap: 0 1rem; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); align-items: end; }
+.rejilla { display: grid; gap: 0 1rem; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); }
+.linea { border: 1px solid var(--color-borde); border-radius: var(--radio); margin: 0 0 1rem; padding: 0.75rem; }
+.linea legend { font-weight: 600; padding: 0 0.25rem; }
+.campo select, .campo textarea {
+  font: inherit; padding: 0.5rem 0.75rem; border: 1px solid var(--color-borde); border-radius: var(--radio);
+  background: var(--color-superficie); color: var(--color-texto); width: 100%;
+}
+.campo--casilla { display: flex; align-items: center; gap: 0.5rem; }
+.campo--casilla input { width: auto; }
+.formulario:has(.lineas) { max-width: none; }
+.detalle { margin: 0; padding-left: 1rem; }
+.estado { font-weight: 600; }
+.estado--vencido { color: var(--color-error); }
+.estado--bloqueado { color: var(--color-texto-suave); text-decoration: underline dotted; }

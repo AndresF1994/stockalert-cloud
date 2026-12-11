@@ -136,6 +136,10 @@ Las salvaguardas del código ya probadas son estas:
 5. Construir la imagen en Artifact Registry y desplegar el servicio privado (`--no-allow-unauthenticated`). Conceder `run.invoker` solo a `sa-api-publica`.
 6. Desplegar el servicio público con `ADMIN_SERVICE_URL`.
 7. Crear el primer administrador. No hay API para ello: procedimiento de emergencia de `docs/fase3-autenticacion.md` §10.5 y alta manual en BD, con dos personas y acta.
+   - Inventario ficticio de demostración (opcional, **después** de este paso): `python -m scripts.cargar_datos_simulados --admin-uid UID --diagnostico` (solo lecturas) y, si es apto, sin `--diagnostico`.
+     - Atribuye los movimientos iniciales y el bloqueo a ese administrador global activo, no crea usuarios `dev-*` ni umbrales, y audita la carga.
+     - Solo escribe sobre una base sin sedes, catálogo ni inventario; rechaza cargas parciales o datos ajenos. Es idempotente y usa un bloqueo consultivo.
+     - Requiere un rol con INSERT en `sede` (p. ej. `sa-migraciones`): `stockalert_api` no lo tiene.
 8. Verificar en real los puntos [POR VERIFICAR]:
    - revocación y `firebaseauth.users.get`;
    - renovación de tokens con TOTP;

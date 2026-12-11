@@ -326,6 +326,8 @@ Detalle en `docs/01-alcance.md` §8.8.
 - **Superficie pública [fase 3 C8]** (`docs/01-alcance.md` §8.16): solo
   `GET /salud`, `/docs`, `/openapi.json` y `POST /sesiones` son públicas; toda
   ruta nueva debe depender de `obtener_actor` (las pruebas recorren el OpenAPI).
+  Desde F5-1 también son públicos los estáticos de `/app/`, solo de lectura y
+  sin datos.
 - **Administración de identidades [fase 3 C9]** (`docs/01-alcance.md` §8.17):
   solo en el servicio PRIVADO (`app/admin/`), que revalida sesión, CSRF y
   administrador global. El servicio público nunca importa `app.admin` ni llama a
@@ -361,6 +363,13 @@ Detalle en `docs/01-alcance.md` §8.8.
   seguridad existente. Revisión mensual del crecimiento. La auditoría de
   lecturas denegadas es una cuestión independiente, aún no decidida. Siguen pendientes los parámetros
   de Pub/Sub y la retención de respaldos de Cloud SQL (no forman parte de PN-11).
+- **Frontend [fase 5 F5-1]** (`docs/fase5-frontend.md`, `docs/01-alcance.md` §8.22):
+  - HTML, CSS y JavaScript con ES Modules, sin frameworks, servidos en `/app/`
+    desde el mismo origen;
+  - `GET /yo` solo devuelve `usuario_id`, `uid`, `rol` y `sede_id`;
+  - CSP restrictiva sin `unsafe-inline` en scripts (en `/docs`, por hash);
+  - nunca `innerHTML`, `eval` ni almacenamiento de tokens en el navegador;
+  - CSRF desde la cookie `__Host-stockalert-csrf`.
 - **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
   §8.9):
   - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las

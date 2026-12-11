@@ -1,0 +1,48 @@
+/* StockAlert Cloud, F5-1: componentes reutilizables. */
+.navegacion { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.navegacion a {
+  padding: 0.375rem 0.75rem;
+  border-radius: var(--radio);
+  text-decoration: none;
+  color: var(--color-texto);
+}
+.navegacion a[aria-current="page"] { background: var(--color-info-fondo); font-weight: 600; }
+
+.tarjeta {
+  background: var(--color-superficie);
+  border: 1px solid var(--color-borde);
+  border-radius: var(--radio);
+  padding: 1.25rem;
+  margin-bottom: 1rem;
+}
+
+.datos { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; margin: 0; }
+.datos dt { font-weight: 600; color: var(--color-texto-suave); }
+.datos dd { margin: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 30rem) {
+  .datos { grid-template-columns: 1fr; }
+  .datos dd { margin-bottom: 0.5rem; }
+}
+
+.aviso {
+  padding: 0.75rem 1rem;
+  border-radius: var(--radio);
+  background: var(--color-info-fondo);
+  margin: 0 0 1rem;
+}
+.aviso--error { background: var(--color-error-fondo); color: var(--color-error); }
+
+.boton {
+  display: inline-block;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--color-primario);
+  border-radius: var(--radio);
+  background: var(--color-primario);
+  color: var(--color-primario-texto);
+  font: inherit;
+  cursor: pointer;
+}
+.boton--secundario { background: transparent; color: var(--color-primario); }
+
+.cargando { color: var(--color-texto-suave); }

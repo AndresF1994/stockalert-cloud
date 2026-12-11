@@ -12,7 +12,7 @@ Lo marcado **[POR VERIFICAR]** debe comprobarse en GCP real.
 | Evaluación de stock mínimo | `app/services/alertas.py` (F4-1) | Implementado |
 | Publicador del outbox | `app/services/publicador_outbox.py` (F4-2) | Implementado; ejecución pendiente de PT-03 |
 | Consumidor idempotente | `app/services/consumidor_eventos.py` (F4-3) | Implementado; transporte pendiente de PT-03 |
-| Vencimientos y conciliación | `app/services/conciliacion.py`, `scripts/conciliar_alertas.py` (F4-4) | Implementado; necesita PN-03.P1 y PN-03.P2 |
+| Vencimientos y conciliación | `app/services/conciliacion.py`, `scripts/conciliar_alertas.py` (F4-4) | Implementado (30 días y ejecución diaria, aprobados) |
 | API de alertas y umbrales | `app/api/routers/alertas.py` (F4-5) | Implementado |
 | Adaptadores Pub/Sub | `app/eventos/pubsub.py` (F4-6): `PublicadorPubSub` (API REST `topics.publish`, ADC, sin dependencias nuevas) y `respuesta_push` (envoltura push → código HTTP) | Preparado; sin endpoint publicado |
 

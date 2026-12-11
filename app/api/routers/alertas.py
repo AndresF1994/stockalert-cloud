@@ -33,7 +33,7 @@ def listar_umbrales(sede_id: int, session: SessionDep, actor: ActorDep):
 
 
 @router.put("/{sede_id}/umbrales/{presentacion_id}", response_model=UmbralResultado,
-            responses={403: {"model": ErrorLeer, "description": "Solo administrador (provisional, PN-02.P1)"},
+            responses={403: {"model": ErrorLeer, "description": "Solo el administrador global (PN-02.P1)"},
                        404: {"model": ErrorLeer, "description": "Sede o presentación inexistente"}})
 def fijar_umbral(sede_id: int, presentacion_id: int, datos: UmbralFijar, actor: ActorDep,
                  settings: SettingsDep, factory: FactoryDep):

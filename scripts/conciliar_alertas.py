@@ -5,10 +5,10 @@ Uso:
     python -m scripts.conciliar_alertas --solo-stock     # solo stock mínimo
 
 - Idempotente y segura en paralelo (bloqueos de aviso por objeto).
-- Vencimientos exige ALERTA_VENCIMIENTO_DIAS (PN-03.P1 PENDIENTE): sin él
-  termina con error y no evalúa vencimientos; no se usa ningún valor implícito.
-- No define frecuencia: la programación (Cloud Scheduler) depende de PN-03.P2
-  y PT-03, ambos PENDIENTES.
+- Anticipación de vencimientos: ALERTA_VENCIMIENTO_DIAS, 30 días por defecto
+  (PN-03.P1, APROBADO 2026-12-10).
+- Programación: diaria con Cloud Scheduler (PN-03.P2, APROBADO 2026-12-10);
+  ver docs/fase4-eventos-despliegue.md.
 - Código de salida 1 si hubo errores, para que el programador lo detecte.
 """
 
@@ -23,8 +23,6 @@ from app.services.conciliacion import ResultadoConciliacion, conciliar_stock_min
 
 
 def ejecutar(settings: Settings, *, solo_stock: bool = False) -> dict[str, ResultadoConciliacion]:
-    if not solo_stock and settings.alerta_vencimiento_dias is None:
-        raise AnticipacionNoConfigurada("Falta ALERTA_VENCIMIENTO_DIAS (PN-03.P1).")
     engine = crear_engine(settings)
     try:
         factory = crear_session_factory(engine)

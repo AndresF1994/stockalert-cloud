@@ -70,7 +70,7 @@ def test_operador_de_otra_sede_no_consulta(client, datos: Datos, ruta):
 def test_operadores_no_modifican_umbrales_ni_de_su_sede(client, factory, datos: Datos):
     for actor in (datos.op_norte, datos.op_sur):
         r = fijar(client, actor, datos.norte, datos.acetaminofen, 3)
-        assert r.status_code == 403 and "PN-02.P1" in r.json()["mensaje"]
+        assert r.status_code == 403 and "administrador global" in r.json()["mensaje"]
     with factory() as s:
         assert s.scalar(select(StockMinimo)) is None
 

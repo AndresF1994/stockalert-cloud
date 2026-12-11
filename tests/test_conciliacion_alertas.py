@@ -165,11 +165,46 @@ def test_conciliaciones_concurrentes_no_duplican(factory, reloj, zona, datos: Da
     assert len(alertas(factory)) == 6
 
 
-def test_comando_exige_la_anticipacion(settings, datos: Datos, capsys):
-    assert settings.alerta_vencimiento_dias is None
-    with pytest.raises(AnticipacionNoConfigurada):
-        conciliar_alertas.ejecutar(settings)
-    r = conciliar_alertas.ejecutar(settings, solo_stock=True)
-    assert set(r) == {"stock_minimo"}
-    r = conciliar_alertas.ejecutar(settings.model_copy(update={"alerta_vencimiento_dias": D}))
-    assert set(r) == {"stock_minimo", "vencimiento"}
+def test_comando_usa_la_anticipacion_aprobada(settings, datos: Datos):
+    assert settings.alerta_vencimiento_dias == 30  # PN-03.P1 APROBADO 2026-12-10
+    assert set(conciliar_alertas.ejecutar(settings)) == {"stock_minimo", "vencimiento"}
+    assert set(conciliar_alertas.ejecutar(settings, solo_stock=True)) == {"stock_minimo"}
+
+
+@pytest.mark.parametrize("restantes,abre", [(31, False), (30, True), (29, True), (0, True), (-1, True), (-400, True)])
+def test_regla_aprobada_30_dias(factory, reloj, settings, datos: Datos, restantes, abre):
+    lote, _ = lote_en(factory, reloj, datos, restantes)
+    r = evaluar(factory, reloj, datos.norte, lote, settings.alerta_vencimiento_dias)
+    assert r.resultado == (ABIERTA if abre else SIN_CAMBIO)
+
+
+def test_regla_aprobada_cierra_solo_sin_unidades_fisicas(factory, reloj, settings, datos: Datos):
+    lote, eid = lote_en(factory, reloj, datos, -5, fisica=4)  # vencido
+    d = settings.alerta_vencimiento_dias
+    assert evaluar(factory, reloj, datos.norte, lote, d).resultado == ABIERTA
+    fijar(factory, eid, cantidad_reservada=4)  # todo reservado: sigue con unidades físicas
+    assert evaluar(factory, reloj, datos.norte, lote, d).resultado == SIN_CAMBIO
+    fijar(factory, eid, bloqueada=True)
+    assert evaluar(factory, reloj, datos.norte, lote, d).resultado == SIN_CAMBIO
+    fijar(factory, eid, cantidad_reservada=0, cantidad_fisica=0)
+    assert evaluar(factory, reloj, datos.norte, lote, d).resultado == CERRADA
+
+
+def test_lote_sin_existencia_en_la_sede_no_abre(factory, reloj, settings, datos: Datos):
+    lote, _ = lote_en(factory, reloj, datos, 3, sede=datos.sur)
+    r = evaluar(factory, reloj, datos.norte, lote, settings.alerta_vencimiento_dias)  # en norte no existe
+    assert (r.resultado, r.cantidad_fisica, r.dias_restantes) == (SIN_CAMBIO, 0, None)
+
+
+def test_zona_horaria_aprobada_america_bogota(settings):
+    from datetime import UTC, date, datetime
+    from zoneinfo import ZoneInfo
+
+    from app.core.config import Settings
+    from app.services.reloj import Reloj
+
+    assert Settings.model_fields["chain_timezone"].default == "America/Bogota"  # PN-06.P1 APROBADO
+    reloj = Reloj(ahora=datetime(2026, 12, 11, 4, 30, tzinfo=UTC), zona=ZoneInfo("America/Bogota"))
+    assert reloj.hoy == date(2026, 12, 10)  # 23:30 del 10 en Bogotá (UTC−5)
+    assert not reloj.esta_vencido(date(2026, 12, 11))  # en UTC ya sería el 11
+    assert reloj.esta_vencido(date(2026, 12, 10))

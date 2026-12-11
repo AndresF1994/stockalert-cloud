@@ -102,7 +102,6 @@ caches, frameworks de frontend) sin aprobación.
 
 ### Pendientes [PENDIENTE]
 - Versión de Python y uso de `.python-version` (PT-01).
-- Forma de ejecutar el publicador del outbox y el consumidor de alertas (PT-03).
 - Infraestructura como código (PT-05).
 - Forma de disparar el despliegue (PT-09).
 
@@ -256,16 +255,13 @@ Detalle en `docs/01-alcance.md` §8.8.
 
 ### Pendientes; no asumir [PENDIENTE]
 - **Valores de parámetros** (`docs/01-alcance.md` §8.5):
-  - zona horaria de la cadena;
-  - días de anticipación del aviso de vencimiento;
-  - frecuencia de la conciliación;
   - intervalo de la tarea de expiración;
   - responsable de las fechas con solo mes y año.
 - **PN-09.P1 (venta bajo fórmula):** si se operan esos medicamentos. La parte
   de cadena de frío ya está aprobada.
 - **PN-02.P1:** permisos por operación que PN-02 no define: bloqueo y desbloqueo
-  de lotes, catálogo y umbrales.
-- **PN-10, PN-11 y PN-12**, y las decisiones técnicas PT-01 y PT-03 a PT-09
+  de lotes y catálogo (los umbrales ya están aprobados).
+- **PN-11 y PN-12**, y las decisiones técnicas PT-01 y PT-04 a PT-09
   (`docs/01-alcance.md` §8.3).
 
 ## 5. Seguridad [APROBADO salvo indicación]
@@ -296,8 +292,9 @@ Detalle en `docs/01-alcance.md` §8.8.
     `uid` de Identity Platform.
   - **El backend verifica rol y sede en cada petición**; el frontend solo oculta
     opciones.
+  - Umbrales de stock mínimo: solo el administrador global [APROBADO 2026-12-10].
   - Pendiente: quién puede bloquear o desbloquear lotes y quién administra el
-    catálogo y los umbrales (`docs/01-alcance.md` §8.5, PN-02.P1).
+    catálogo (`docs/01-alcance.md` §8.5, PN-02.P1).
 - **`AUTH_MODE=dev` solo en local y pruebas [APROBADO, fase 3 C2]**
   (`docs/01-alcance.md` §8.10): se rechaza con `ENVIRONMENT=cloud` o con
   variables de Cloud Run; `identity_platform` exige `GCP_PROJECT_ID`; sin
@@ -341,12 +338,14 @@ Detalle en `docs/01-alcance.md` §8.8.
 - **Stock mínimo [APROBADO 2026-12-10, fase 4 F4-1]** (`docs/01-alcance.md`
   §8.19): alerta abierta si disponible vendible ≤ mínimo; se cierra si es mayor
   o si se elimina el umbral. Nunca inventar umbrales.
-- **Vencimientos y conciliación [fase 4 F4-4]**: `ALERTA_VENCIMIENTO_DIAS` no tiene
-  valor por defecto (PN-03.P1 pendiente) ni la conciliación una frecuencia fija
-  (PN-03.P2 pendiente); no asumir 30 días ni ejecución diaria.
+- **Decisiones de la fase 4 [APROBADO 2026-12-10]** (`docs/01-alcance.md` §8.20):
+  vencimiento a 30 días por (sede, lote) contando toda existencia física y
+  cerrando solo sin unidades; conciliación diaria; zona `America/Bogota`;
+  alertas solo en la aplicación (sin correo); publicador como Cloud Run Job
+  cada 5 minutos y consumidor Cloud Run privado con Pub/Sub push autenticado.
 - **API de alertas y umbrales [fase 4 F4-5]**: lectura por sede con
-  `exigir_lectura_sede`; fijar umbrales solo administrador (provisional,
-  PN-02.P1). No añadir cierre manual de alertas sin una regla aprobada.
+  `exigir_lectura_sede`; fijar umbrales solo el administrador global
+  (`exigir_admin_global`). No añadir cierre manual de alertas sin una regla aprobada.
 - **Integración de eventos [fase 4 F4-6]** (`docs/fase4-eventos-despliegue.md`):
   adaptadores Pub/Sub preparados sin desplegar; el endpoint push no existe y
   nunca irá en el servicio público. PT-03 sigue pendiente.

@@ -65,8 +65,8 @@ class Settings(BaseSettings):
     # Conexión SQLAlchemy, p. ej. postgresql+psycopg://usuario:clave@host:5432/bd
     database_url: str
 
-    # PN-06.P1 (PENDIENTE): zona horaria única de la cadena. Sin valor por defecto.
-    chain_timezone: str
+    # PN-06.P1 (APROBADO 2026-12-10): zona horaria oficial de la cadena.
+    chain_timezone: str = "America/Bogota"
 
     # Entorno de ejecución. En "cloud" no se permite la autenticación de desarrollo.
     environment: Literal["local", "test", "cloud"] = "local"
@@ -100,9 +100,8 @@ class Settings(BaseSettings):
     lock_timeout_ms: int = Field(default=5000, ge=100)
     reintentos_interbloqueo: int = Field(default=1, ge=0, le=3)
 
-    # PN-03.P1 (PENDIENTE): días de anticipación del aviso de vencimiento. Sin
-    # valor por defecto: la conciliación de vencimientos no se ejecuta sin él.
-    alerta_vencimiento_dias: int | None = Field(default=None, ge=0, le=3650)
+    # PN-03.P1 (APROBADO 2026-12-10): aviso de vencimiento desde 30 días antes.
+    alerta_vencimiento_dias: int = Field(default=30, ge=0, le=3650)
 
     @field_validator("chain_timezone")
     @classmethod

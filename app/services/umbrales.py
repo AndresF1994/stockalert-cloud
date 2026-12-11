@@ -3,8 +3,9 @@
 - Lectura (alertas y umbrales de una sede): administrador global y operadores de
   ESA sede, con la misma regla que el resto de información administrativa por
   sede (`exigir_lectura_sede`, C1). No amplía permisos.
-- Escritura de umbrales: solo administrador, de forma PROVISIONAL mientras
-  PN-02.P1 siga pendiente (`exigir_admin_provisional`).
+- Escritura de umbrales: solo el administrador global (PN-02.P1, APROBADO
+  2026-12-10).
+- Avisos solo dentro de la aplicación, sin correo (PN-10, APROBADO 2026-12-10).
 - Al fijar un umbral, la alerta se reevalúa en la MISMA transacción (F4-1).
 - No existe cierre manual de alertas: una alerta solo se cierra cuando su
   condición desaparece (no hay regla aprobada para cerrarla de otro modo).
@@ -17,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Alerta, StockMinimo
 from app.services.alertas import evaluar_stock_minimo
-from app.services.autorizacion import Actor, exigir_admin_provisional, exigir_lectura_sede
+from app.services.autorizacion import Actor, exigir_admin_global, exigir_lectura_sede
 from app.services.catalogo import obtener_presentacion, obtener_sede
 from app.services.registro import auditar
 from app.services.reloj import Reloj
@@ -47,7 +48,7 @@ def listar_umbrales(session: Session, actor: Actor, sede_id: int) -> list[StockM
 
 def fijar_umbral(session: Session, actor: Actor, reloj: Reloj, sede_id: int, presentacion_id: int,
                  cantidad_minima: int) -> dict:
-    exigir_admin_provisional(actor, "administrar umbrales de stock mínimo")
+    exigir_admin_global(actor, "administrar umbrales de stock mínimo")
     obtener_sede(session, sede_id)
     obtener_presentacion(session, presentacion_id)
     anterior = session.scalar(select(StockMinimo.cantidad_minima).where(

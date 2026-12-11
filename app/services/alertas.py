@@ -95,13 +95,13 @@ class EvaluacionVencimiento:
 
 
 class AnticipacionNoConfigurada(RuntimeError):
-    """PN-03.P1 pendiente: sin días de anticipación no se evalúan vencimientos."""
+    """Se pasó explícitamente una anticipación nula (PN-03.P1 fija 30 días)."""
 
 
 def exigir_anticipacion(dias: int | None) -> int:
     if dias is None:
         raise AnticipacionNoConfigurada(
-            "Falta ALERTA_VENCIMIENTO_DIAS (PN-03.P1): no se evalúan alertas de vencimiento.")
+            "Falta la anticipación de vencimientos (ALERTA_VENCIMIENTO_DIAS, PN-03.P1).")
     if isinstance(dias, bool) or not isinstance(dias, int) or dias < 0:
         raise ValueError("Los días de anticipación deben ser un entero no negativo.")
     return dias
@@ -109,11 +109,13 @@ def exigir_anticipacion(dias: int | None) -> int:
 
 def evaluar_vencimiento(session: Session, reloj: Reloj, dias: int | None, sede_id: int,
                         lote_id: int) -> EvaluacionVencimiento:
-    """Alerta abierta mientras la existencia (sede, lote) tenga unidades físicas
-    y la fecha local de la BD sea >= vencimiento - `dias` (incluye lotes ya
-    vencidos, PN-06). Cuenta las unidades físicas: bloqueadas y reservadas
-    también requieren atención. Se cierra cuando no quedan unidades físicas o
-    el lote deja de estar dentro de la ventana. Debe ejecutarse en una transacción."""
+    """Regla APROBADA 2026-12-10 (PN-03.P1, 30 días): por (sede, lote), alerta
+    abierta mientras haya unidades FÍSICAS (disponibles, bloqueadas y
+    reservadas) y vencimiento - hoy <= `dias`, incluidos los ya vencidos; la
+    fecha es la local de la zona aprobada (PN-06.P1) con el reloj de la BD. Se
+    cierra cuando el lote no tiene unidades físicas en la sede; también si su
+    fecha de vencimiento se corrige fuera de la ventana (PN-07). Debe
+    ejecutarse en una transacción."""
     dias = exigir_anticipacion(dias)
     session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:clave, 0))"),
                     {"clave": f"stockalert:vencimiento:{sede_id}:{lote_id}"})

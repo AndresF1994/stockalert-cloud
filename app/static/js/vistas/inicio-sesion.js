@@ -6,6 +6,17 @@ import { crearFlujoAutenticacion, mensajeSeguro, PASOS } from "../flujo-autentic
 
 let flujoPromesa = null;
 
+/** Recarga la página: borra todo el estado en memoria (incluido Firebase) y
+ * conserva la cookie de la sesión del servidor. */
+function recargar() {
+  window.location.reload();
+}
+
+// Abandonar la página descarta cualquier usuario o secreto TOTP pendiente.
+window.addEventListener("pagehide", () => {
+  flujoPromesa?.then((flujo) => flujo.cancelar()).catch(() => {});
+});
+
 /** Carga la configuración pública y el SDK solo cuando hace falta iniciar sesión. */
 function obtenerFlujo() {
   if (flujoPromesa === null) {
@@ -76,11 +87,20 @@ export function crearVistaInicioSesion({ alCompletar, mensajeInicial = () => nul
       return;
     }
 
+    // Entrar (o volver) a la vista reinicia el flujo: descarta referencias a un
+    // usuario, desafío o secreto TOTP de un intento abandonado.
+    await flujo.cancelar();
+    if (flujo.requiereRecarga) {
+      recargar();
+      return;
+    }
+
     const cancelar = () => {
       const boton = el("button", { clase: "boton boton--secundario", atributos: { type: "button" } }, "Cancelar");
       boton.addEventListener("click", async () => {
         await flujo.cancelar();
-        pintarCredenciales(null);
+        if (flujo.requiereRecarga) recargar();
+        else pintarCredenciales(null);
       });
       return boton;
     };
@@ -102,9 +122,11 @@ export function crearVistaInicioSesion({ alCompletar, mensajeInicial = () => nul
       contenedor.querySelector("input")?.focus();
     }
 
-    // Si el flujo volvió al primer paso (fallo no recuperable), se pide de nuevo la contraseña.
+    // Si el flujo volvió al primer paso (fallo no recuperable), se pide de nuevo
+    // la contraseña; si no se pudo limpiar Firebase, se recarga la página.
     const volverSiReiniciado = (error) => {
-      if (flujo.paso === PASOS.CREDENCIALES) pintarCredenciales(mensajeSeguro(error));
+      if (flujo.requiereRecarga) recargar();
+      else if (flujo.paso === PASOS.CREDENCIALES) pintarCredenciales(mensajeSeguro(error));
     };
 
     function pintarDesafio() {
@@ -113,6 +135,13 @@ export function crearVistaInicioSesion({ alCompletar, mensajeInicial = () => nul
         campoCodigo(),
       ], "Verificar", async (form) => {
         await flujo.verificarDesafio(form.elements.namedItem("codigo-totp").value);
+        // Sesión del servidor creada. Si Firebase no se pudo limpiar, recargar
+        // conserva la cookie y descarta el estado en memoria.
+        if (flujo.requiereRecarga) {
+          window.location.hash = "#/inicio";
+          recargar();
+          return;
+        }
         await alCompletar();
       }, [cancelar()], volverSiReiniciado));
       contenedor.querySelector("input")?.focus();
@@ -133,12 +162,16 @@ export function crearVistaInicioSesion({ alCompletar, mensajeInicial = () => nul
             el("details", {}, el("summary", {}, "Ver URI otpauth"), el("p", {}, el("code", { clase: "clave-totp" }, uri))),
             formulario("Confirmar inscripción", [campoCodigo()], "Confirmar", async (form) => {
               await flujo.confirmarInscripcion(form.elements.namedItem("codigo-totp").value);
+              if (flujo.requiereRecarga) {
+                recargar();
+                return;
+              }
               pintarCredenciales("TOTP inscrito correctamente. Inicia sesión de nuevo con tu contraseña y el código.");
             }, [cancelar()], volverSiReiniciado));
           zonaClave.querySelector("input")?.focus();
         } catch (error) {
           reemplazar(zonaError, aviso(mensajeSeguro(error), "error"));
-          if (flujo.paso === PASOS.CREDENCIALES) pintarCredenciales(mensajeSeguro(error));
+          volverSiReiniciado(error);
         }
       });
       reemplazar(contenedor, titulo, el("section", { clase: "tarjeta" },

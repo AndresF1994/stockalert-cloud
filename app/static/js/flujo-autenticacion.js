@@ -4,7 +4,12 @@
 // - La API de negocio no se usa hasta completar el TOTP: la sesión del servidor
 //   solo se crea con un usuario que resolvió el desafío TOTP.
 // - Tras crear la sesión (o ante cualquier fallo) se limpia el estado de
-//   Firebase en memoria; la sesión del servidor no se toca.
+//   Firebase en memoria; la sesión del servidor no se toca. Si signOut() falla
+//   (tras un reintento), la limpieza NO se da por hecha: el flujo queda
+//   inutilizable (`requiereRecarga`) y la vista recarga la página, lo que borra
+//   todo el estado en memoria y conserva la cookie de la sesión del servidor.
+// - Las referencias al usuario y al secreto TOTP se eliminan al cancelar, al
+//   reiniciar, al fallar y al abandonar la vista (que llama a cancelar()).
 // - Tras inscribir TOTP hay que volver a iniciar sesión: el token de la
 //   inscripción no acredita el segundo factor.
 // - La contraseña nunca se guarda: solo se pasa al SDK.
@@ -64,13 +69,26 @@ export function mensajeSeguro(error) {
 export function crearFlujoAutenticacion({ firebase, api }) {
   let paso = PASOS.CREDENCIALES;
   let pendiente = null; // { resolver, hint } | { usuario, secreto }
+  let requiereRecarga = false;
 
+  /** Descarta referencias y cierra Firebase. Devuelve true solo si signOut() se confirmó. */
   async function limpiar() {
     pendiente = null;
-    try {
-      await firebase.cerrar();
-    } catch {
-      // El estado de Firebase vive solo en memoria; no hay nada más que limpiar.
+    for (let intento = 0; intento < 2; intento += 1) {
+      try {
+        await firebase.cerrar();
+        return true;
+      } catch {
+        // se reintenta una vez
+      }
+    }
+    requiereRecarga = true;
+    return false;
+  }
+
+  function exigirUtilizable() {
+    if (requiereRecarga) {
+      throw new ErrorAutenticacion("Recarga la página para iniciar sesión de nuevo.", "RECARGA_REQUERIDA");
     }
   }
 
@@ -98,10 +116,21 @@ export function crearFlujoAutenticacion({ firebase, api }) {
       return paso;
     },
 
+    /** true si no se pudo confirmar la limpieza de Firebase: hay que recargar la página. */
+    get requiereRecarga() {
+      return requiereRecarga;
+    },
+
+    /** true mientras se conserva un usuario, desafío o secreto pendiente. */
+    get tienePendiente() {
+      return pendiente !== null;
+    },
+
     /** Primer factor. Devuelve el siguiente paso (DESAFIO o INSCRIPCION). */
     async iniciar(correo, contrasena) {
       await limpiar();
       paso = PASOS.CREDENCIALES;
+      exigirUtilizable();
       if (!correo || !contrasena) throw new ErrorAutenticacion("Introduce el correo y la contraseña.", "DATOS_INCOMPLETOS");
       let resultado;
       try {
@@ -129,6 +158,7 @@ export function crearFlujoAutenticacion({ firebase, api }) {
 
     /** Inscripción inicial: devuelve { clave, uri } para la aplicación autenticadora. */
     async prepararInscripcion() {
+      exigirUtilizable();
       exigirPaso(PASOS.INSCRIPCION);
       try {
         const { secreto, clave, uri } = await firebase.generarSecretoTotp(pendiente.usuario);
@@ -141,6 +171,7 @@ export function crearFlujoAutenticacion({ firebase, api }) {
 
     /** Confirma la inscripción. Después hay que iniciar sesión de nuevo (REINGRESO). */
     async confirmarInscripcion(codigo) {
+      exigirUtilizable();
       exigirPaso(PASOS.INSCRIPCION);
       const limpio = exigirCodigo(codigo);
       if (!pendiente.secreto) throw new ErrorAutenticacion("Genera primero la clave TOTP.", "PASO_INVALIDO");
@@ -159,6 +190,7 @@ export function crearFlujoAutenticacion({ firebase, api }) {
 
     /** Desafío TOTP y creación de la sesión del servidor. */
     async verificarDesafio(codigo) {
+      exigirUtilizable();
       exigirPaso(PASOS.DESAFIO);
       const limpio = exigirCodigo(codigo);
       let usuario;
@@ -170,15 +202,19 @@ export function crearFlujoAutenticacion({ firebase, api }) {
         }
         return fallar(error);
       }
+      let sesion;
       try {
         const token = await firebase.obtenerIdToken(usuario);
-        const sesion = await api.post("/sesiones", undefined, { cabeceras: { Authorization: `Bearer ${token}` } });
-        await limpiar();
-        paso = PASOS.COMPLETADO;
-        return sesion;
+        sesion = await api.post("/sesiones", undefined, { cabeceras: { Authorization: `Bearer ${token}` } });
       } catch (error) {
         return fallar(error);
       }
+      usuario = null;
+      // La sesión del servidor ya existe: un fallo de signOut() no la invalida;
+      // solo marca requiereRecarga para que la vista recargue la página.
+      await limpiar();
+      paso = PASOS.COMPLETADO;
+      return sesion;
     },
 
     async cancelar() {

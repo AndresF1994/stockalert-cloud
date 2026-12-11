@@ -180,6 +180,15 @@ def test_firebase_solo_en_memoria_y_sin_popups():
     assert 'await import("../firebase.js")' in propio("vistas/inicio-sesion.js")
 
 
+def test_la_vista_descarta_intentos_abandonados_y_recarga_si_firebase_no_se_limpia():
+    """Entrar en la vista o abandonar la página cancela el flujo (sin usuario ni
+    secreto TOTP pendientes); si signOut() no se confirmó, se recarga la página."""
+    vista = propio("vistas/inicio-sesion.js")
+    assert vista.count("await flujo.cancelar();") >= 2  # al entrar y al pulsar Cancelar
+    assert 'window.addEventListener("pagehide"' in vista
+    assert vista.count("flujo.requiereRecarga") >= 4 and "window.location.reload()" in vista
+
+
 def test_la_contrasena_no_permanece_en_el_dom():
     vista = propio("vistas/inicio-sesion.js")
     assert 'entradaContrasena.value = ""' in vista
@@ -194,7 +203,7 @@ import assert from "node:assert/strict";
 import { crearFlujoAutenticacion, mensajeSeguro, PASOS } from "./js/flujo-autenticacion.js";
 import { resolverRuta, seccionesPara } from "./js/navegacion.js";
 
-function falso({ primerFactor, desafio, inscribir, token = "id.token.totp" } = {}) {
+function falso({ primerFactor, desafio, inscribir, token = "id.token.totp", fallosCierre = 0 } = {}) {
   const llamadas = [];
   const firebase = {
     async iniciarConContrasena(correo, contrasena) {
@@ -213,7 +222,13 @@ function falso({ primerFactor, desafio, inscribir, token = "id.token.totp" } = {
       if (inscribir instanceof Error) throw inscribir;
     },
     async obtenerIdToken() { llamadas.push(["token"]); return token; },
-    async cerrar() { llamadas.push(["cerrar"]); },
+    async cerrar() {
+      llamadas.push(["cerrar"]);
+      if (fallosCierre > 0) {
+        fallosCierre -= 1;
+        throw new Error("signOut falló");
+      }
+    },
   };
   const api = {
     peticiones: [],
@@ -319,6 +334,89 @@ test("errores de credenciales con mensaje genérico (no revela si la cuenta exis
   assert.equal(mensajeSeguro(conCodigo("auth/desconocido")), "No fue posible iniciar sesión. Inténtalo de nuevo.");
 });
 
+test("signOut falla siempre: el flujo exige recargar y no llega a la API", async () => {
+  const { firebase, api, llamadas } = falso({ primerFactor: DESAFIO, fallosCierre: 99 });
+  const flujo = crearFlujoAutenticacion({ firebase, api });
+  // iniciar() limpia antes de empezar: sin signOut confirmado no se usa Firebase.
+  await assert.rejects(flujo.iniciar("ana@ejemplo.test", "x"), { codigo: "RECARGA_REQUERIDA" });
+  assert.equal(flujo.requiereRecarga, true);
+  assert.equal(llamadas.filter((l) => l[0] === "contrasena").length, 0);
+  await assert.rejects(flujo.verificarDesafio("123456"), { codigo: "RECARGA_REQUERIDA" });
+  assert.equal(api.peticiones.length, 0);
+  assert.ok(llamadas.filter((l) => l[0] === "cerrar").length >= 2, "se reintenta signOut");
+});
+
+test("signOut falla solo después de POST /sesiones: no se lanza error ni se borra la sesión", async () => {
+  const { firebase, api } = falso({ primerFactor: DESAFIO });
+  const flujo = crearFlujoAutenticacion({ firebase, api });
+  await flujo.iniciar("ana@ejemplo.test", "x");
+  firebase.cerrar = async () => { throw new Error("signOut falló"); };
+  const sesion = await flujo.verificarDesafio("123456");
+  assert.deepEqual(sesion, { csrf_token: "c" });
+  assert.equal(api.peticiones.length, 1, "solo POST /sesiones; ningún DELETE de la sesión");
+  assert.equal(flujo.paso, PASOS.COMPLETADO);
+  assert.equal(flujo.requiereRecarga, true, "la limpieza no se da por confirmada");
+  assert.equal(flujo.tienePendiente, false);
+  await assert.rejects(flujo.iniciar("ana@ejemplo.test", "x"), { codigo: "RECARGA_REQUERIDA" });
+});
+
+test("un fallo transitorio de signOut se recupera con el reintento", async () => {
+  const { firebase, api } = falso({ primerFactor: DESAFIO });
+  const flujo = crearFlujoAutenticacion({ firebase, api });
+  await flujo.iniciar("ana@ejemplo.test", "x");
+  let fallos = 1;
+  firebase.cerrar = async () => { if (fallos-- > 0) throw new Error("transitorio"); };
+  await flujo.verificarDesafio("123456");
+  assert.equal(flujo.requiereRecarga, false);
+});
+
+test("signOut falla en un camino de error: se informa el error original y se exige recargar", async () => {
+  const { firebase, api } = falso({ primerFactor: DESAFIO });
+  const flujo = crearFlujoAutenticacion({ firebase, api });
+  await flujo.iniciar("ana@ejemplo.test", "x");
+  firebase.cerrar = async () => { throw new Error("signOut falló"); };
+  api.respuesta = Object.assign(new Error("Sesión rechazada."), { name: "ErrorApi", estado: 403 });
+  await assert.rejects(flujo.verificarDesafio("123456"), { message: "Sesión rechazada." });
+  assert.equal(flujo.requiereRecarga, true);
+  assert.equal(flujo.tienePendiente, false);
+});
+
+test("cancelar la inscripción elimina el usuario y el secreto TOTP", async () => {
+  const { firebase, api, llamadas } = falso({ primerFactor: { tipo: "sin-mfa", usuario: {}, factores: 0 } });
+  const flujo = crearFlujoAutenticacion({ firebase, api });
+  await flujo.iniciar("nuevo@ejemplo.test", "x");
+  await flujo.prepararInscripcion();
+  assert.equal(flujo.tienePendiente, true);
+  await flujo.cancelar();
+  assert.equal(flujo.tienePendiente, false);
+  assert.equal(flujo.paso, PASOS.CREDENCIALES);
+  assert.deepEqual(llamadas.at(-1), ["cerrar"]);
+  await assert.rejects(flujo.confirmarInscripcion("123456"), { codigo: "PASO_INVALIDO" });
+  assert.equal(llamadas.filter((l) => l[0] === "inscribir").length, 0);
+});
+
+test("reiniciar el flujo durante la inscripción descarta el secreto anterior", async () => {
+  const { firebase, api } = falso({ primerFactor: { tipo: "sin-mfa", usuario: {}, factores: 0 } });
+  const flujo = crearFlujoAutenticacion({ firebase, api });
+  await flujo.iniciar("nuevo@ejemplo.test", "x");
+  await flujo.prepararInscripcion();
+  firebase.iniciarConContrasena = async () => { throw conCodigo("auth/invalid-credential"); };
+  await assert.rejects(flujo.iniciar("otro@ejemplo.test", "y"));
+  assert.equal(flujo.tienePendiente, false);
+  await assert.rejects(flujo.confirmarInscripcion("123456"), { codigo: "PASO_INVALIDO" });
+});
+
+test("un error no recuperable en la inscripción descarta el secreto", async () => {
+  const { firebase, api } = falso({ primerFactor: { tipo: "sin-mfa", usuario: {}, factores: 0 },
+    inscribir: conCodigo("auth/requires-recent-login") });
+  const flujo = crearFlujoAutenticacion({ firebase, api });
+  await flujo.iniciar("nuevo@ejemplo.test", "x");
+  await flujo.prepararInscripcion();
+  await assert.rejects(flujo.confirmarInscripcion("123456"));
+  assert.equal(flujo.tienePendiente, false);
+  assert.equal(flujo.paso, PASOS.CREDENCIALES);
+});
+
 test("navegación por rol: el operador no ve secciones de administrador", () => {
   const admin = { rol: "ADMINISTRADOR", sede_id: null };
   const operador = { rol: "OPERADOR", sede_id: 2 };
@@ -344,7 +442,7 @@ def test_flujo_del_navegador_con_node(tmp_path: Path):
     r = subprocess.run([node, "--test", "--test-reporter=tap", "flujo.test.mjs"], cwd=tmp_path,
                        capture_output=True, text=True, timeout=120, encoding="utf-8")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert re.search(r"# pass 10\b", r.stdout), r.stdout
+    assert re.search(r"# pass 17\b", r.stdout), r.stdout
     assert re.search(r"# fail 0\b", r.stdout), r.stdout
 
 

@@ -208,3 +208,29 @@ def test_zona_horaria_aprobada_america_bogota(settings):
     assert reloj.hoy == date(2026, 12, 10)  # 23:30 del 10 en Bogotá (UTC−5)
     assert not reloj.esta_vencido(date(2026, 12, 11))  # en UTC ya sería el 11
     assert reloj.esta_vencido(date(2026, 12, 10))
+
+
+def test_correccion_auditada_de_fecha_cierra_en_la_conciliacion(factory, reloj, zona, settings, datos: Datos):
+    """Regla APROBADA 2026-12-10: una corrección auditada (PN-07) que saca el lote
+    de la ventana cierra la alerta en la siguiente conciliación; historial conservado."""
+    from sqlalchemy import select
+
+    from app.models import Alerta, OperacionAuditoria
+    from app.schemas.catalogo import LoteCorregirVencimiento
+    from app.services.catalogo import corregir_vencimiento
+
+    lote, _ = lote_en(factory, reloj, datos, 5, fisica=3)
+    d = settings.alerta_vencimiento_dias
+    assert conciliar_vencimientos(factory, zona, d).abiertas == 1
+    with factory() as s, s.begin():
+        corregir_vencimiento(s, datos.admin, reloj, lote,
+                             LoteCorregirVencimiento(fecha_vencimiento=dias(reloj, d + 60), motivo="Etiqueta mal leída"))
+    with factory() as s:
+        assert s.scalar(select(Alerta.estado)) == "ABIERTA"  # la corrección sola no cierra (sin evento)
+    assert conciliar_vencimientos(factory, zona, d).cerradas == 1
+    with factory() as s:
+        (alerta,) = s.scalars(select(Alerta)).all()  # conservada, no borrada
+        assert alerta.estado == "CERRADA" and alerta.detalle["cierre"]["cantidad_fisica"] == 3
+        assert alerta.detalle["dias_restantes"] == 5 and alerta.detalle["cierre"]["dias_restantes"] == d + 60
+        assert s.scalar(select(OperacionAuditoria.operacion).where(
+            OperacionAuditoria.operacion == "CORREGIR_VENCIMIENTO_LOTE")) is not None

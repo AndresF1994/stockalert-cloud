@@ -16,6 +16,8 @@ export const SECCIONES = Object.freeze([
   { ruta: "/movimientos", texto: "Movimientos", roles: [ROLES.ADMINISTRADOR, ROLES.OPERADOR] },
   { ruta: "/reservas", texto: "Reservas", roles: [ROLES.ADMINISTRADOR, ROLES.OPERADOR] },
   { ruta: "/alertas", texto: "Alertas", roles: [ROLES.ADMINISTRADOR, ROLES.OPERADOR] },
+  // F5-6: solo el administrador global (el servicio público y el privado lo exigen).
+  { ruta: "/empleados", texto: "Empleados", roles: [ROLES.ADMINISTRADOR] },
   { ruta: "/sesiones", texto: "Mis sesiones", roles: [ROLES.ADMINISTRADOR, ROLES.OPERADOR] },
 ]);
 

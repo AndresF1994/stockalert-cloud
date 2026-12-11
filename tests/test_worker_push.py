@@ -276,3 +276,14 @@ def test_job_exige_configuracion(settings):
         publicar_outbox.ejecutar(settings)
     with pytest.raises(publicar_outbox.ConfiguracionIncompleta):
         publicar_outbox.ejecutar(settings.model_copy(update={"gcp_project_id": "stockalert-prueba"}))
+
+
+def test_separacion_de_servicios():
+    from pathlib import Path
+
+    raiz = Path(__file__).resolve().parent.parent / "app"
+    for ruta in [raiz / "main.py", *(raiz / "api").rglob("*.py"), *(raiz / "admin").rglob("*.py")]:
+        contenido = ruta.read_text(encoding="utf-8")
+        assert "app.worker" not in contenido and "app.eventos" not in contenido, ruta
+    worker_src = (raiz / "worker" / "main.py").read_text(encoding="utf-8")
+    assert "app.api" not in worker_src and "app.admin" not in worker_src

@@ -6,6 +6,7 @@ import {
   aviso, boton, campo, catalogoBasico, entrada, formulario, mostrarError, selector, tabla, valor,
 } from "../componentes.js";
 import { el, fecha, reemplazar } from "../dom.js";
+import { registrar } from "../escritura.js";
 import { esAdministrador } from "../estado.js";
 
 const si = (v) => (v ? "Sí" : "No");
@@ -42,12 +43,12 @@ async function pestanaMedicamentos(zona) {
     ],
     textoBoton: "Crear medicamento",
     alEnviar: async (form) => {
-      const creado = await api.post("/medicamentos", {
-        nombre: valor(form, "nombre").trim(), principio_activo: valor(form, "principio_activo").trim(),
-      });
-      form.reset();
-      await buscar("");
-      return `Medicamento creado: ${creado.nombre}.`;
+      const cuerpo = { nombre: valor(form, "nombre").trim(), principio_activo: valor(form, "principio_activo").trim() };
+      return registrar(async () => {
+        const creado = await api.post("/medicamentos", cuerpo);
+        form.reset();
+        return creado;
+      }, () => buscar(""), (creado) => `Medicamento creado: ${creado.nombre} (#${creado.id}).`);
     },
   }) : null;
   reemplazar(zona, busqueda, resultados, crear);
@@ -94,7 +95,7 @@ async function pestanaPresentaciones(zona) {
     textoBoton: "Crear presentación",
     alEnviar: async (form) => {
       const marcado = (n) => form.elements.namedItem(n).checked;
-      const creada = await api.post("/presentaciones", {
+      const cuerpo = {
         medicamento_id: Number(valor(form, "medicamento_id")),
         descripcion: valor(form, "descripcion").trim(),
         forma_farmaceutica: valor(form, "forma_farmaceutica").trim(),
@@ -104,10 +105,13 @@ async function pestanaPresentaciones(zona) {
         control_especial: marcado("control_especial"),
         requiere_formula: marcado("requiere_formula"),
         cadena_frio: marcado("cadena_frio"),
-      });
-      form.reset();
-      pintar(await api.get("/presentaciones"));
-      return `Presentación creada: ${creada.descripcion}.`;
+      };
+      return registrar(async () => {
+        const creada = await api.post("/presentaciones", cuerpo);
+        form.reset();
+        return creada;
+      }, async () => pintar(await api.get("/presentaciones")),
+      (creada) => `Presentación creada: ${creada.descripcion} (#${creada.id}).`);
     },
   }) : null;
   reemplazar(zona, campo("filtro-medicamento", "Filtrar por medicamento", filtro), resultados, crear);
@@ -123,10 +127,12 @@ async function pestanaFabricantes(zona) {
     campos: [campo("nombre", "Nombre", entrada({ required: true, maxlength: 200 }))],
     textoBoton: "Crear fabricante",
     alEnviar: async (form) => {
-      const creado = await api.post("/fabricantes", { nombre: valor(form, "nombre").trim() });
-      form.reset();
-      await pintar();
-      return `Fabricante creado: ${creado.nombre}.`;
+      const cuerpo = { nombre: valor(form, "nombre").trim() };
+      return registrar(async () => {
+        const creado = await api.post("/fabricantes", cuerpo);
+        form.reset();
+        return creado;
+      }, pintar, (creado) => `Fabricante creado: ${creado.nombre} (#${creado.id}).`);
     },
   }) : null;
   reemplazar(zona, resultados, crear);

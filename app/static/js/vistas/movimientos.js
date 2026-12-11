@@ -9,6 +9,7 @@ import {
 } from "../componentes.js";
 import { el, fecha, fechaHora, reemplazar } from "../dom.js";
 import { esAdministrador, usuarioActual } from "../estado.js";
+import { registrar } from "../escritura.js";
 import { crearOperacionIdempotente } from "../idempotencia.js";
 import { construirAjuste, construirEntrada, construirSalida, MOTIVOS_AJUSTE } from "../movimientos-datos.js";
 
@@ -123,11 +124,12 @@ export async function vistaMovimientos(contenedor) {
       confirmar: () => `¿Registrar la entrada de ${lineas.leer().length} línea(s) en esta sede?`,
       alEnviar: async (form) => {
         const cuerpo = construirEntrada(lineas.leer(), valor(form, "observacion"));
-        const r = await enviarMovimiento(operacion, `/sedes/${Number(sedeId)}/entradas`, cuerpo);
-        form.reset();
-        lineas.reiniciar();
-        await refrescar();
-        return resumenRespuesta(r);
+        return registrar(async () => {
+          const r = await enviarMovimiento(operacion, `/sedes/${Number(sedeId)}/entradas`, cuerpo);
+          form.reset();
+          lineas.reiniciar();
+          return r;
+        }, refrescar, resumenRespuesta);
       },
     });
   }
@@ -187,12 +189,13 @@ export async function vistaMovimientos(contenedor) {
       },
       alEnviar: async (form) => {
         const cuerpo = construirSalida(lineas.leer(), valor(form, "observacion"));
-        const r = await enviarMovimiento(operacion, `/sedes/${Number(sedeId)}/salidas`, cuerpo);
-        form.reset();
-        await refrescar();
-        lineas.reiniciar();
-        reemplazar(zonaFefo);
-        return resumenRespuesta(r);
+        return registrar(async () => {
+          const r = await enviarMovimiento(operacion, `/sedes/${Number(sedeId)}/salidas`, cuerpo);
+          form.reset();
+          lineas.reiniciar();
+          reemplazar(zonaFefo);
+          return r;
+        }, refrescar, resumenRespuesta);
       },
     });
   }
@@ -226,10 +229,11 @@ export async function vistaMovimientos(contenedor) {
       alEnviar: async (form) => {
         const cuerpo = construirAjuste({ lote_id: lote.value, cantidad: valor(form, "cantidad"), motivo_codigo: motivo.value,
           observacion: valor(form, "observacion"), reservas: valor(form, "reservas") });
-        const r = await enviarMovimiento(operacion, `/sedes/${Number(sedeId)}/ajustes`, cuerpo);
-        form.reset();
-        await refrescar();
-        return resumenRespuesta(r);
+        return registrar(async () => {
+          const r = await enviarMovimiento(operacion, `/sedes/${Number(sedeId)}/ajustes`, cuerpo);
+          form.reset();
+          return r;
+        }, refrescar, resumenRespuesta);
       },
     });
   }

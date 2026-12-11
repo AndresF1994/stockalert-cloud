@@ -9,6 +9,7 @@ import {
 } from "../componentes.js";
 import { el, fecha, reemplazar } from "../dom.js";
 import { esAdministrador, usuarioActual } from "../estado.js";
+import { registrar } from "../escritura.js";
 import { construirBloqueo } from "../movimientos-datos.js";
 
 const ESTADOS = [
@@ -62,13 +63,17 @@ export async function vistaInventario(contenedor) {
       vacio: "No hay existencias con estos filtros." }));
   }
 
-  async function cargar() {
-    reemplazar(resultados, el("p", { clase: "cargando" }, "Cargando…"));
+  async function recargar() {
     const parametros = new URLSearchParams({ incluir_agotados: String(agotados.checked) });
     if (filtroPres.value) parametros.set("presentacion_id", String(Number(filtroPres.value)));
+    existencias = await api.get(`/sedes/${Number(sedeId)}/inventario?${parametros}`);
+    pintar();
+  }
+
+  async function cargar() {
+    reemplazar(resultados, el("p", { clase: "cargando" }, "Cargando…"));
     try {
-      existencias = await api.get(`/sedes/${Number(sedeId)}/inventario?${parametros}`);
-      pintar();
+      await recargar();
     } catch (error) {
       if (error.estado !== 401) mostrarError(resultados, error);
     }
@@ -84,12 +89,13 @@ export async function vistaInventario(contenedor) {
       confirmar: () => (desbloquear ? `¿Desbloquear el lote ${e.numero_lote} en esta sede?`
         : `¿Bloquear el lote ${e.numero_lote}? Se cancelarán las reservas activas sobre él en esta sede (PN-01.A).`),
       alEnviar: async (form) => {
-        const r = await api.post(`/sedes/${Number(sedeId)}/lotes/${Number(e.lote_id)}/${accion}`,
-          construirBloqueo(valor(form, "motivo-bloqueo")));
-        await cargar();
-        const canceladas = r.reservas_canceladas.length ? ` Reservas canceladas: ${r.reservas_canceladas.join(", ")}.` : "";
-        return r.cambio_aplicado ? `Lote ${r.bloqueada ? "bloqueado" : "desbloqueado"}.${canceladas}`
-          : "El lote ya estaba en ese estado; no hubo cambios.";
+        const cuerpo = construirBloqueo(valor(form, "motivo-bloqueo"));
+        return registrar(() => api.post(`/sedes/${Number(sedeId)}/lotes/${Number(e.lote_id)}/${accion}`, cuerpo),
+          recargar, (r) => {
+            const canceladas = r.reservas_canceladas.length ? ` Reservas canceladas: ${r.reservas_canceladas.join(", ")}.` : "";
+            return r.cambio_aplicado ? `Lote ${r.bloqueada ? "bloqueado" : "desbloqueado"}.${canceladas}`
+              : "El lote ya estaba en ese estado; no hubo cambios.";
+          });
       },
       extra: [boton("Cerrar", () => reemplazar(panelBloqueo), { secundario: true })],
     }));

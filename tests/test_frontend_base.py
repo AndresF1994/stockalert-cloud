@@ -265,7 +265,7 @@ def test_estructura_del_frontend():
                  "js/firebase.js", "js/flujo-autenticacion.js", "js/navegacion.js", "js/vistas/inicio-sesion.js",
                  "js/vistas/sesiones.js", "js/vistas/sedes.js",
                  # F5-3
-                 "js/componentes.js", "js/idempotencia.js", "js/movimientos-datos.js", "js/vistas/catalogo.js",
+                 "js/componentes.js", "js/escritura.js", "js/idempotencia.js", "js/movimientos-datos.js", "js/vistas/catalogo.js",
                  "js/vistas/inventario.js", "js/vistas/movimientos.js",
                  "vendor/firebase/13.5.0/firebase-app.js", "vendor/firebase/13.5.0/firebase-auth.js"}
     presentes = {p.relative_to(DIRECTORIO_ESTATICOS).as_posix() for p in DIRECTORIO_ESTATICOS.rglob("*") if p.is_file()}

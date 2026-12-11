@@ -167,6 +167,7 @@ Solo usa la API existente; una prueba exige que cada llamada del frontend exista
 - Piden confirmación en salidas, ajustes, bloqueos y entradas.
 - Desactivan el botón durante el envío y muestran el `ErrorLeer` del backend.
 - Tras un éxito, recargan las existencias y el historial desde la API, sin calcular cantidades en el cliente.
+- **La escritura y la recarga están separadas** (`js/escritura.js`): si el POST se registró pero la recarga falla, se confirma la operación con su identificador, se limpia el formulario y se ofrece «Actualizar datos», que solo recarga (nunca repite el POST). Así ocurre en movimientos, catálogo y bloqueo o desbloqueo.
 
 **Idempotencia** (`js/idempotencia.js`):
 - Hay una clave `Idempotency-Key` por operación lógica.

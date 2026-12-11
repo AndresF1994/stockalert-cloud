@@ -43,6 +43,7 @@ def cliente(settings, engine, datos: Datos):
 PRUEBAS_NODE = r"""
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { registrar } from "./js/escritura.js";
 import { crearOperacionIdempotente } from "./js/idempotencia.js";
 import { construirAjuste, construirBloqueo, construirEntrada, construirSalida, MOTIVOS_AJUSTE }
   from "./js/movimientos-datos.js";
@@ -131,6 +132,40 @@ test("bloqueo: motivo obligatorio", () => {
   assert.deepEqual(construirBloqueo("  sospecha  "), { motivo: "sospecha" });
   assert.throws(() => construirBloqueo(" "), /Motivo/);
 });
+
+test("POST exitoso y recarga fallida: se confirma el registro sin repetir la escritura", async () => {
+  const op = crearOperacionIdempotente(generador());
+  const api = { posts: [], gets: 0, fallosGet: 2,
+    async post(ruta, cuerpo, { cabeceras }) { this.posts.push(cabeceras["Idempotency-Key"]); return { id: 41, tipo: "ENTRADA" }; },
+    async get() { this.gets += 1; if (this.fallosGet-- > 0) throw new Error("Servicio no disponible"); return []; } };
+  const cuerpo = { lineas: [] };
+  const resultado = await registrar(
+    () => op.ejecutar("/sedes/1/entradas", cuerpo, (clave) => api.post("/sedes/1/entradas", cuerpo, { cabeceras: { "Idempotency-Key": clave } })),
+    () => api.get("/sedes/1/movimientos"),
+    (m) => `Movimiento #${m.id} registrado.`);
+  assert.equal(typeof resultado, "object");
+  assert.equal(resultado.mensaje, "Movimiento #41 registrado.");
+  assert.match(resultado.errorActualizacion.message, /no disponible/);
+  await assert.rejects(resultado.reintentar());   // la recarga vuelve a fallar
+  await resultado.reintentar();                    // y luego se recupera
+  assert.equal(api.gets, 3);
+  assert.deepEqual(api.posts, ["clave-prueba-1"], "una sola escritura");
+});
+
+test("POST fallido: se propaga el error, no se recarga y el reintento idéntico reutiliza la clave", async () => {
+  const op = crearOperacionIdempotente(generador());
+  const claves = [];
+  let recargas = 0;
+  const escribir = () => op.ejecutar("/sedes/1/salidas", { a: 1 }, async (clave) => { claves.push(clave); throw new Error("red"); });
+  await assert.rejects(registrar(escribir, async () => { recargas += 1; }, () => "ok"), /red/);
+  await assert.rejects(registrar(escribir, async () => { recargas += 1; }, () => "ok"), /red/);
+  assert.equal(recargas, 0);
+  assert.deepEqual(claves, ["clave-prueba-1", "clave-prueba-1"]);
+});
+
+test("POST y recarga correctos: confirmación simple", async () => {
+  assert.equal(await registrar(async () => ({ id: 3 }), async () => {}, (r) => `#${r.id}`), "#3");
+});
 """
 
 
@@ -144,7 +179,19 @@ def test_logica_del_navegador_con_node(tmp_path: Path):
     r = subprocess.run([node, "--test", "--test-reporter=tap", "inventario.test.mjs"], cwd=tmp_path,
                        capture_output=True, text=True, timeout=120, encoding="utf-8")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert re.search(r"# pass 8\b", r.stdout) and re.search(r"# fail 0\b", r.stdout), r.stdout
+    assert re.search(r"# pass 11\b", r.stdout) and re.search(r"# fail 0\b", r.stdout), r.stdout
+
+
+def test_todas_las_escrituras_separan_registro_y_recarga():
+    """Movimientos, catálogo y bloqueo usan `registrar`: un fallo al recargar no
+    se presenta como fallo de la escritura ni invita a repetirla."""
+    for vista, escrituras in (("movimientos.js", 3), ("catalogo.js", 3), ("inventario.js", 1)):
+        codigo = (JS / "vistas" / vista).read_text(encoding="utf-8")
+        assert codigo.count("return registrar(") == escrituras, vista
+        # Llamadas con ruta literal (no la definición de enviarMovimiento ni su api.post interno).
+        llamadas = re.findall(r"api\.post\(\s*[`\"]|enviarMovimiento\(operacion,\s*`", codigo)
+        assert len(llamadas) == escrituras, (vista, llamadas)
+    assert "No la repitas" in (JS / "componentes.js").read_text(encoding="utf-8")
 
 
 # ----------------------------------------------------------------- contratos con la API real

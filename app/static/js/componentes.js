@@ -56,6 +56,29 @@ export function boton(texto, alPulsar, { secundario = false, tipo = "button" } =
 }
 
 /**
+ * Resultado de `registrar` (escritura.js): confirmación y, si la recarga falló,
+ * aviso con un botón que reintenta SOLO la recarga (sin repetir la escritura).
+ */
+export function mostrarResultado(zona, resultado) {
+  if (typeof resultado === "string") {
+    reemplazar(zona, aviso(resultado));
+    return;
+  }
+  const advertencia = (error) => aviso(`La operación quedó registrada, pero no se pudieron actualizar los datos `
+    + `(${textoError(error)}). No la repitas: usa «Actualizar datos».`, "error");
+  const zonaAdvertencia = el("div", {}, advertencia(resultado.errorActualizacion));
+  const actualizar = boton("Actualizar datos", async () => {
+    try {
+      await resultado.reintentar();
+      reemplazar(zona, aviso(resultado.mensaje));
+    } catch (error) {
+      reemplazar(zonaAdvertencia, advertencia(error));
+    }
+  }, { secundario: true });
+  reemplazar(zona, aviso(resultado.mensaje), zonaAdvertencia, actualizar);
+}
+
+/**
  * Formulario con zona de error, botón ocupado durante el envío y confirmación
  * opcional (`confirmar(form)` devuelve el texto a confirmar o null).
  */
@@ -73,7 +96,7 @@ export function formulario({ titulo, campos, textoBoton, alEnviar, confirmar = n
         const pregunta = confirmar ? confirmar(form) : null;
         if (pregunta && !window.confirm(pregunta)) return;
         const exito = await alEnviar(form);
-        if (exito) reemplazar(zona, aviso(exito));
+        if (exito) mostrarResultado(zona, exito);
       });
     } catch (error) {
       if (error && error.estado === 401) return; // main.js vuelve al acceso

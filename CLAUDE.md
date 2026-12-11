@@ -384,6 +384,12 @@ Detalle en `docs/01-alcance.md` §8.8.
     idénticos;
   - recargar las cantidades desde la API, nunca calcularlas en el cliente;
   - la lista de motivos de ajuste debe coincidir con `motivo_ajuste`.
+- **Frontend F5-4 a F5-7** (`docs/fase5-frontend.md` §7 a §10):
+  - `GET /reservas` es de solo lectura, con los permisos de D1 en el servicio;
+  - toda escritura de una vista pasa por `registrar` (`js/escritura.js`), y
+    una prueba lo exige;
+  - la administración de empleados solo usa el intermediario público C9;
+  - las alertas no tienen cierre manual ni otros canales (PN-10).
 - **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
   §8.9):
   - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las

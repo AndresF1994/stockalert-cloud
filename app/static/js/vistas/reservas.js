@@ -5,7 +5,7 @@ import { api } from "../api.js";
 import {
   aviso, boton, campo, catalogoBasico, entrada, formulario, mostrarError, mostrarResultado, selector, tabla, valor,
 } from "../componentes.js";
-import { el, fechaHora, reemplazar } from "../dom.js";
+import { el, fechaHora, fijarAtributo, reemplazar } from "../dom.js";
 import { esAdministrador, usuarioActual } from "../estado.js";
 import { registrar } from "../escritura.js";
 import { crearOperacionIdempotente } from "../idempotencia.js";
@@ -155,6 +155,9 @@ export async function vistaReservas(contenedor) {
       el("dl", { clase: "detalle" }, ...datos.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, String(v))])),
       r.vencida && r.estado === "ACTIVA" ? aviso("La reserva superó su vigencia de 24 horas: no admite entrega ni cancelación.") : null,
       el("div", { clase: "acciones" }, ...acciones), zonaAccion));
+    // Accesibilidad: el foco pasa al detalle recién mostrado.
+    const encabezado = zonaDetalle.querySelector("h2");
+    if (encabezado) { fijarAtributo(encabezado, "tabindex", "-1"); encabezado.focus(); }
   }
 
   // ---------------------------------------------------------------- listado (D1)

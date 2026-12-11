@@ -327,7 +327,7 @@ Detalle en `docs/01-alcance.md` §8.8.
   `GET /salud`, `/docs`, `/openapi.json` y `POST /sesiones` son públicas; toda
   ruta nueva debe depender de `obtener_actor` (las pruebas recorren el OpenAPI).
   Desde F5-1 también son públicos los estáticos de `/app/`, solo de lectura y
-  sin datos.
+  sin datos, y desde F5-2 `GET /configuracion-frontend` (sin secretos).
 - **Administración de identidades [fase 3 C9]** (`docs/01-alcance.md` §8.17):
   solo en el servicio PRIVADO (`app/admin/`), que revalida sesión, CSRF y
   administrador global. El servicio público nunca importa `app.admin` ni llama a
@@ -370,6 +370,14 @@ Detalle en `docs/01-alcance.md` §8.8.
   - CSP restrictiva sin `unsafe-inline` en scripts (en `/docs`, por hash);
   - nunca `innerHTML`, `eval` ni almacenamiento de tokens en el navegador;
   - CSRF desde la cookie `__Host-stockalert-csrf`.
+- **Autenticación del frontend [fase 5 F5-2, autorizado 2026-12-10]**
+  (`docs/fase5-frontend.md` §5):
+  - SDK web de Firebase 13.5.0 copiado sin modificar en `app/static/vendor/`,
+    con hash verificado; no actualizarlo sin volver a verificarlo;
+  - `initializeAuth` con `inMemoryPersistence` y sin popups ni redirecciones;
+  - `POST /sesiones` solo tras el desafío TOTP; después, `signOut` de Firebase;
+  - la CSP solo admite `identitytoolkit` y `securetoken` y el hash del import map;
+  - la navegación por rol solo oculta opciones: FastAPI autoriza.
 - **Lectura por sede [APROBADO 2026-12-10, fase 3 C1]** (`docs/01-alcance.md`
   §8.9):
   - la disponibilidad comercial (`GET /disponibilidad`) es visible entre las

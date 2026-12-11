@@ -168,8 +168,14 @@ def test_yo_documentado_y_protegido_en_openapi(cliente):
 def test_csp_de_la_aplicacion_es_restrictiva():
     d = directivas(CSP_APLICACION)
     assert d["default-src"] == "'none'"
-    for directiva in ("script-src", "style-src", "img-src", "connect-src", "font-src", "form-action"):
+    for directiva in ("style-src", "img-src", "font-src", "form-action"):
         assert d[directiva] == "'self'", directiva
+    # F5-2: además de 'self', solo el hash del import map y las APIs de Identity Platform.
+    fuentes = d["script-src"].split()
+    assert fuentes[0] == "'self'" and all(f.startswith("'sha256-") for f in fuentes[1:]) and len(fuentes) == 2
+    assert d["connect-src"].split() == ["'self'", "https://identitytoolkit.googleapis.com",
+                                        "https://securetoken.googleapis.com"]
+    assert d["trusted-types"] == "'none'"
     assert d["base-uri"] == "'none'" and d["frame-ancestors"] == "'none'" and d["object-src"] == "'none'"
     assert d["require-trusted-types-for"] == "'script'"
     assert "unsafe-inline" not in CSP_APLICACION and "unsafe-eval" not in CSP_APLICACION
@@ -218,14 +224,15 @@ def test_docs_sin_redireccion_oauth_ni_redoc(cliente):
 def test_superficie_fuera_del_openapi(cliente):
     """Rutas no documentadas: solo /docs, /openapi.json y el montaje /app. Las
     rutas de los routers incluidos se documentan todas (include_in_schema)."""
-    from app.api.routers import (administracion, alertas, catalogo, disponibilidad, reservas, sedes, sesiones,
-                                 usuario)
+    from app.api.routers import (administracion, alertas, catalogo, configuracion, disponibilidad, reservas, sedes,
+                                 sesiones, usuario)
 
     documentadas = set(cliente.get("/openapi.json").json()["paths"])
     fuera = {r.path for r in cliente.app.routes  # type: ignore[attr-defined]
              if hasattr(r, "path") and (isinstance(r, Mount) or r.path not in documentadas)}
     assert fuera == {"/docs", "/openapi.json", "/app"}
-    for modulo in (administracion, alertas, catalogo, disponibilidad, reservas, sedes, sesiones, usuario):
+    for modulo in (administracion, alertas, catalogo, configuracion, disponibilidad, reservas, sedes, sesiones,
+                   usuario):
         for ruta in modulo.router.routes:
             assert getattr(ruta, "include_in_schema", False) is True, (modulo.__name__, ruta)
 
@@ -243,14 +250,21 @@ def test_servicio_privado_sin_frontend(settings, engine):
 # ----------------------------------------------------------------- revisión estática del frontend
 
 
+VENDOR = DIRECTORIO_ESTATICOS / "vendor"
+
+
 def archivos(sufijo: str) -> list[Path]:
-    return sorted(DIRECTORIO_ESTATICOS.rglob(f"*{sufijo}"))
+    """Código propio (el SDK de terceros de vendor/ se verifica por hash)."""
+    return sorted(p for p in DIRECTORIO_ESTATICOS.rglob(f"*{sufijo}") if VENDOR not in p.parents)
 
 
 def test_estructura_del_frontend():
     esperados = {"index.html", "css/base.css", "css/componentes.css", "img/icono.svg", "js/main.js", "js/api.js",
-                 "js/dom.js", "js/estado.js", "js/enrutador.js", "js/vistas/inicio.js",
-                 "js/vistas/sin-sesion.js", "js/vistas/mensajes.js"}
+                 "js/dom.js", "js/estado.js", "js/enrutador.js", "js/vistas/inicio.js", "js/vistas/mensajes.js",
+                 # F5-2
+                 "js/firebase.js", "js/flujo-autenticacion.js", "js/navegacion.js", "js/vistas/inicio-sesion.js",
+                 "js/vistas/sesiones.js", "js/vistas/sedes.js",
+                 "vendor/firebase/13.5.0/firebase-app.js", "vendor/firebase/13.5.0/firebase-auth.js"}
     presentes = {p.relative_to(DIRECTORIO_ESTATICOS).as_posix() for p in DIRECTORIO_ESTATICOS.rglob("*") if p.is_file()}
     assert presentes == esperados
 
@@ -258,7 +272,9 @@ def test_estructura_del_frontend():
 def test_html_sin_scripts_ni_estilos_en_linea():
     for ruta in archivos(".html"):
         html = ruta.read_text(encoding="utf-8")
-        assert re.search(r"<script(?![^>]*\bsrc=)[^>]*>", html) is None, ruta
+        # F5-2: el único script en línea admitido es el import map (autorizado por hash en la CSP).
+        en_linea = re.findall(r"<script(?![^>]*\bsrc=)([^>]*)>", html)
+        assert en_linea in ([], [' type="importmap"']), (ruta, en_linea)
         assert "<style" not in html.lower(), ruta
         assert re.search(r"\sstyle\s*=", html, re.IGNORECASE) is None, ruta
         assert re.search(r"\son[a-z]+\s*=", html, re.IGNORECASE) is None, ruta
@@ -294,11 +310,13 @@ def test_javascript_sin_sumideros_ni_credenciales():
 
 
 def test_sin_secretos_ni_configuracion_de_firebase():
+    """Ningún secreto ni configuración real en los estáticos: la configuración
+    pública llega de GET /configuracion-frontend (F5-2)."""
     for ruta in DIRECTORIO_ESTATICOS.rglob("*"):
         if ruta.is_file():
             texto = ruta.read_text(encoding="utf-8")
-            for patron in (r"AIza[0-9A-Za-z_-]{20,}", r"apiKey", r"firebase", r"BEGIN [A-Z ]*PRIVATE KEY",
-                           r"client_secret", r"Bearer\s+[A-Za-z0-9._-]{10,}"):
+            for patron in (r"AIza[0-9A-Za-z_-]{20,}", r"BEGIN [A-Z ]*PRIVATE KEY", r"client_secret",
+                           r"Bearer\s+[A-Za-z0-9._-]{10,}", r"\.firebaseapp\.com", r"gserviceaccount"):
                 assert re.search(patron, texto, re.IGNORECASE) is None, (ruta.name, patron)
 
 

@@ -50,6 +50,10 @@ def variables_cloud_run_presentes(entorno: Mapping[str, str] | None = None) -> l
 
 # URL de un servicio de Cloud Run: https, host sin usuario/contraseña, sin ?/#.
 _PATRON_CUENTA_SERVICIO = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\.iam\.gserviceaccount\.com$")
+# F5-2: configuración PÚBLICA del SDK web de Firebase (no es un secreto; se
+# restringe por dominio en GCP). Formato de las claves de API de Google.
+_PATRON_CLAVE_API_WEB = re.compile(r"AIza[0-9A-Za-z_-]{35}")
+_PATRON_DOMINIO = re.compile(r"(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
 _PATRON_URL_SERVICIO = re.compile(r"^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$")
 
 
@@ -94,6 +98,13 @@ class Settings(BaseSettings):
     admin_service_url: str | None = None
     admin_service_audience: str | None = None
 
+    # Fase 5, F5-2: configuración PÚBLICA del SDK web de Firebase que entrega
+    # GET /configuracion-frontend (solo identity_platform). La clave de API web
+    # no es un secreto; el dominio de autenticación por defecto es
+    # <GCP_PROJECT_ID>.firebaseapp.com.
+    firebase_web_api_key: str | None = None
+    firebase_auth_domain: str | None = None
+
     # Fase 4 (PT-03, APROBADO 2026-12-10): tema de Pub/Sub del publicador
     # (Cloud Run Job) y protección del consumidor push (Cloud Run privado):
     # audiencia del token OIDC y cuenta de servicio de la suscripción push.
@@ -122,7 +133,7 @@ class Settings(BaseSettings):
 
     @field_validator("gcp_project_id", "firebase_auth_emulator_host", "admin_service_url",
                      "admin_service_audience", "pubsub_tema_eventos", "pubsub_push_audiencia",
-                     "pubsub_push_cuenta_servicio", mode="before")
+                     "pubsub_push_cuenta_servicio", "firebase_web_api_key", "firebase_auth_domain", mode="before")
     @classmethod
     def _vacio_es_none(cls, valor: object) -> object:
         if isinstance(valor, str):
@@ -181,6 +192,15 @@ class Settings(BaseSettings):
         if (self.pubsub_push_cuenta_servicio is not None
                 and not _PATRON_CUENTA_SERVICIO.fullmatch(self.pubsub_push_cuenta_servicio)):
             raise ValueError("PUBSUB_PUSH_CUENTA_SERVICIO debe ser una cuenta de servicio de GCP.")
+
+        # 6) F5-2: configuración pública del SDK web, bien formada y solo con
+        #    Identity Platform.
+        if self.firebase_web_api_key is not None and not _PATRON_CLAVE_API_WEB.fullmatch(self.firebase_web_api_key):
+            raise ValueError("FIREBASE_WEB_API_KEY no tiene el formato de una clave de API web de Google.")
+        if self.firebase_auth_domain is not None and not _PATRON_DOMINIO.fullmatch(self.firebase_auth_domain):
+            raise ValueError("FIREBASE_AUTH_DOMAIN debe ser un nombre de dominio (sin esquema ni ruta).")
+        if (self.firebase_web_api_key or self.firebase_auth_domain) and self.auth_mode != AUTH_MODE_IDENTITY_PLATFORM:
+            raise ValueError("La configuración web de Firebase requiere AUTH_MODE=identity_platform.")
         return self
 
     @property

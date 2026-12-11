@@ -46,3 +46,38 @@
 .boton--secundario { background: transparent; color: var(--color-primario); }
 
 .cargando { color: var(--color-texto-suave); }
+
+/* F5-2: formularios, tablas y listas. */
+.formulario { max-width: 28rem; }
+.campo { display: grid; gap: 0.25rem; margin-bottom: 1rem; }
+.campo label { font-weight: 600; }
+.campo input {
+  font: inherit;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-borde);
+  border-radius: var(--radio);
+  background: var(--color-superficie);
+  color: var(--color-texto);
+  width: 100%;
+}
+.acciones { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+.boton:disabled { opacity: 0.6; cursor: progress; }
+.cabecera__usuario { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.clave-totp { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; user-select: all; }
+.etiqueta { font-size: 0.875rem; color: var(--color-texto-suave); }
+
+.lista-tarjetas { list-style: none; padding: 0; margin: 0; display: grid; gap: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
+.lista-tarjetas .tarjeta { margin: 0; }
+
+.tabla-adaptable { overflow-x: auto; }
+.tabla-adaptable table { width: 100%; border-collapse: collapse; background: var(--color-superficie); }
+.tabla-adaptable caption { text-align: left; font-weight: 600; padding: 0.5rem 0; }
+.tabla-adaptable th, .tabla-adaptable td { padding: 0.5rem; border-bottom: 1px solid var(--color-borde); text-align: left; }
+
+@media (max-width: 40rem) {
+  .tabla-adaptable thead { display: none; }
+  .tabla-adaptable tr { display: block; border-bottom: 2px solid var(--color-borde); padding: 0.5rem 0; }
+  .tabla-adaptable td { display: grid; grid-template-columns: 9rem 1fr; border: 0; padding: 0.25rem 0.5rem; }
+  .tabla-adaptable td[data-titulo]::before { content: attr(data-titulo); font-weight: 600; }
+}

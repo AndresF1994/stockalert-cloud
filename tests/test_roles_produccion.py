@@ -269,3 +269,29 @@ def test_la_conciliacion_funciona_con_el_rol_del_consumidor(roles, factory, sett
         assert (r_stock.abiertas, r_stock.errores, r_venc.abiertas, r_venc.errores) == (1, [], 1, [])
     finally:
         motor.dispose()
+
+
+def test_el_worker_push_funciona_con_el_rol_del_consumidor(roles, factory, settings, datos: Datos):
+    import base64
+    import json as _json
+    import uuid as _uuid
+
+    from app.models import StockMinimo
+    from app.worker.main import RUTA_PUSH, create_worker_app
+    from tests.test_worker_push import VerificadorSimulado
+
+    with factory() as s, s.begin():
+        s.add(StockMinimo(sede_id=datos.sur, presentacion_id=datos.acetaminofen, cantidad_minima=1))
+    app = create_worker_app(settings, verificador_push=VerificadorSimulado())
+    fijar_rol(app.state.engine, "stockalert_consumidor")
+    evento = {"id": str(_uuid.uuid4()), "tipo_evento": "INVENTARIO_ACTUALIZADO", "agregado_id": str(datos.sur),
+              "payload": {"presentaciones": [datos.acetaminofen]}}
+    cuerpo = {"message": {"data": base64.b64encode(_json.dumps(evento).encode()).decode()}}
+    try:
+        with TestClient(app) as c:
+            for _ in range(2):  # entrega y reentrega
+                assert c.post(RUTA_PUSH, json=cuerpo, headers={"Authorization": "Bearer oidc-valido"}).status_code == 204
+    finally:
+        app.state.engine.dispose()
+    with factory() as s:
+        assert s.execute(text("SELECT count(*) FROM alerta")).scalar_one() == 1

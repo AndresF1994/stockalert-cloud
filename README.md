@@ -77,6 +77,8 @@ uvicorn app.main:create_app --factory --reload   # http://localhost:8000/docs
 # Eventos y alertas (fase 4): docs/fase4-eventos-despliegue.md
 # Conciliación manual de alertas (exige ALERTA_VENCIMIENTO_DIAS salvo --solo-stock):
 # python -m scripts.conciliar_alertas
+# Publicador del outbox (Cloud Run Job): python -m scripts.publicar_outbox
+# Consumidor push privado: uvicorn app.worker.main:create_worker_app --factory
 ```
 Autenticación de desarrollo (`AUTH_MODE=dev`): cabecera `X-Usuario-Uid`. Solo
 se admite con `ENVIRONMENT=local` o `test`; la configuración se rechaza con

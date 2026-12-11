@@ -10,28 +10,46 @@ Lo marcado **[POR VERIFICAR]** debe comprobarse en GCP real.
 | Componente | Código | Estado |
 |---|---|---|
 | Evaluación de stock mínimo | `app/services/alertas.py` (F4-1) | Implementado |
-| Publicador del outbox | `app/services/publicador_outbox.py` (F4-2) | Implementado; ejecución pendiente de PT-03 |
-| Consumidor idempotente | `app/services/consumidor_eventos.py` (F4-3) | Implementado; transporte pendiente de PT-03 |
+| Publicador del outbox | `app/services/publicador_outbox.py` (F4-2) | Implementado; Job programado (PT-03) |
+| Consumidor idempotente | `app/services/consumidor_eventos.py` (F4-3) | Implementado; Pub/Sub push (PT-03) |
 | Vencimientos y conciliación | `app/services/conciliacion.py`, `scripts/conciliar_alertas.py` (F4-4) | Implementado (30 días y ejecución diaria, aprobados) |
 | API de alertas y umbrales | `app/api/routers/alertas.py` (F4-5) | Implementado |
-| Adaptadores Pub/Sub | `app/eventos/pubsub.py` (F4-6): `PublicadorPubSub` (API REST `topics.publish`, ADC, sin dependencias nuevas) y `respuesta_push` (envoltura push → código HTTP) | Preparado; sin endpoint publicado |
+| Adaptadores Pub/Sub | `app/eventos/pubsub.py`: `PublicadorPubSub` (API REST `topics.publish`, ADC, sin dependencias nuevas) y `respuesta_push` (envoltura push → código HTTP) | Implementado |
+| Consumidor push privado | `app/worker/main.py` (`create_worker_app`) | Implementado, sin desplegar |
+| Job del publicador | `scripts/publicar_outbox.py` | Implementado, sin desplegar |
 
-## 2. Diseño previsto en Cloud Run [PENDIENTE: PT-03]
+## 2. Diseño en Cloud Run (PT-03, APROBADO 2026-12-10)
 
-PT-03 sigue abierto. Opciones que el diseño admite sin cambiar el núcleo:
-
-| Opción | Publicador del outbox | Consumidor |
+| Componente | Despliegue | Punto de entrada |
 |---|---|---|
-| A (recomendada para revisión) | Cloud Run Job `stockalert-publicador` invocado por Cloud Scheduler; cada ejecución llama a `publicar_pendientes` hasta vaciar o agotar un tiempo | Servicio Cloud Run **privado** `stockalert-worker` con suscripción **push** autenticada con OIDC; un endpoint que llame a `respuesta_push` |
-| B | Proceso continuo (servicio con instancias mínimas) | Suscripción **pull** desde un Job o servicio con `procesar_lote` |
+| Publicador del outbox | **Cloud Run Job** `stockalert-publicador`, ejecutado **cada 5 minutos** por Cloud Scheduler | `python -m scripts.publicar_outbox`: lotes hasta vaciar o 240 s; salida 1 si hubo fallos (quedan pendientes), 2 si falta configuración |
+| Consumidor | **Cloud Run privado** `stockalert-worker` (`--no-allow-unauthenticated`, mínimo de instancias 0) con suscripción **push autenticada** | `uvicorn app.worker.main:create_worker_app --factory`; `POST /pubsub/push` y `GET /salud`, sin OpenAPI |
+| Conciliación | Cloud Run Job `stockalert-conciliacion`, **diario** (PN-03.P2) | `python -m scripts.conciliar_alertas` |
 
-Notas:
-- La opción A no tiene coste en reposo (mínimo de instancias 0). La latencia del aviso depende de la frecuencia del Job.
-- La opción B reduce la latencia, pero tiene coste continuo.
-- En ambos casos, la conciliación (F4-4) cubre los eventos perdidos.
-- El endpoint push **no existe todavía**. Cuando se cree:
-  - va en un servicio aparte del público, nunca en `app.main`;
-  - con `--no-allow-unauthenticated` e ingress restringido.
+Seguridad del consumidor, en dos barreras:
+1. **IAM de Cloud Run:** solo `sa-pubsub-push` tiene `roles/run.invoker`.
+2. **Aplicación:**
+   - exige `Authorization: Bearer` con un ID token de Google válido;
+   - verificado con `google.oauth2.id_token` (firma, caducidad, emisor `accounts.google.com`);
+   - audiencia `PUBSUB_PUSH_AUDIENCIA`;
+   - `email = PUBSUB_PUSH_CUENTA_SERVICIO` con `email_verified`.
+
+Comportamiento del consumidor:
+- Ignora cualquier otra cabecera de identidad.
+- Sin esas dos variables **no arranca** (fallo cerrado). Un verificador simulado solo se acepta con `ENVIRONMENT=test` fuera de Cloud Run.
+- **[POR VERIFICAR]** que Cloud Run entregue la cabecera `Authorization` al contenedor tras validar el token.
+
+Respuestas al push:
+
+| Código | Situación | Efecto en Pub/Sub |
+|---|---|---|
+| 204 | Procesado, duplicado o ignorado | Confirma, solo **después del commit** |
+| 400 | Mensaje inválido | Reintenta y después lo envía al tema de mensajes fallidos |
+| 401 / 403 | Sin token o token no válido | Reintenta |
+| 413 | Cuerpo demasiado grande | Reintenta |
+| 503 | Fallo transitorio | Reintenta |
+
+Ningún error confirma el mensaje: no hay pérdidas silenciosas.
 
 ## 3. IAM y OIDC para la entrega push [POR VERIFICAR]
 
@@ -48,24 +66,24 @@ Notas:
 - Cloud Run valida el token con IAM. El código **no** se fía de cabeceras ni de atributos del mensaje para autenticar al remitente.
 - La idempotencia del consumidor no depende del remitente: un mensaje reenviado o duplicado no repite efectos.
 
-## 4. Cloud Scheduler [PENDIENTE: PN-03.P2, PN-01.C.P1, PT-03]
+## 4. Cloud Scheduler (configuración prevista, sin crear)
 
-| Trabajo | Comando | Frecuencia |
-|---|---|---|
-| Publicador del outbox (opción A) | Job con `publicar_pendientes` | **Por decidir** (PT-03) |
-| Conciliación de alertas | `python -m scripts.conciliar_alertas` (exige `ALERTA_VENCIMIENTO_DIAS`) | **Por decidir** (PN-03.P2; "diaria" es solo una propuesta) |
-| Expiración de reservas | `python -m scripts.expirar_reservas --confirmar` | **Por decidir** (PN-01.C.P1) |
+| Trabajo | Programación (zona `America/Bogota`) | Objetivo | Identidad |
+|---|---|---|---|
+| Publicador del outbox | `*/5 * * * *` (PT-03) | Ejecución del Job `stockalert-publicador` (API `run.googleapis.com/.../jobs/...:run`) | `sa-scheduler` con `roles/run.invoker` sobre el Job **[POR VERIFICAR el rol exacto para ejecutar Jobs]** |
+| Conciliación de alertas | Diaria, p. ej. `0 2 * * *` **(hora por decidir)** (PN-03.P2) | Job `stockalert-conciliacion` | `sa-scheduler` |
+| Expiración de reservas | **Pendiente** (PN-01.C.P1) | Job con `python -m scripts.expirar_reservas --confirmar` | `sa-scheduler` |
 
 - Todos los trabajos son idempotentes y seguros en paralelo; un solapamiento no duplica efectos.
-- El script de conciliación devuelve un código de salida distinto de cero si hubo errores, para alertar en Cloud Monitoring.
+- Cada Job devuelve un código de salida distinto de cero ante errores, para alertar en Cloud Monitoring.
 
 ## 5. Reintentos, mensajes fallidos y retención
 
 | Punto | Comportamiento | Configuración prevista |
 |---|---|---|
 | Outbox → Pub/Sub | Reintentos sin límite con espera exponencial de 30 s a 1 h. El evento solo se marca publicado tras `messageIds` | Monitorizar `pendientes()`: el evento más antiguo y el número máximo de intentos |
-| Pub/Sub → consumidor | 204 confirma (procesado, duplicado o ignorado); 400 para un mensaje inválido; 503 para un fallo transitorio | Política de reintentos con espera exponencial (p. ej. 10 s a 600 s) **[POR DECIDIR]** |
-| Mensajes fallidos | Tras `maxDeliveryAttempts`, el mensaje pasa al tema `stockalert-eventos-fallidos` con una suscripción para revisión manual | Número de intentos **[POR DECIDIR]**; se revisan antes de descartarlos, nunca se pierden en silencio |
+| Pub/Sub → consumidor | 204 confirma tras el commit (procesado, duplicado o ignorado); cualquier otro código hace que Pub/Sub reintente | Suscripción push con `retryPolicy` exponencial (propuesta: 10 s a 600 s) y plazo de confirmación de 60 s **[valores por aprobar]** |
+| Mensajes fallidos | `deadLetterPolicy` hacia `stockalert-eventos-fallidos`, con una suscripción **pull** de revisión manual; nada los elimina automáticamente. Un mensaje revisado y corregido puede reinyectarse; el consumidor es idempotente | `maxDeliveryAttempts` (propuesta: 10) **[por aprobar]** |
 | Retención en Pub/Sub | Mínima necesaria | Por defecto 7 días en suscripciones; el tema sin retención adicional **[POR DECIDIR]** |
 | `outbox_evento` | Crece sin límite: no hay borrado (el rol no tiene DELETE) | Purga de eventos publicados antiguos con un rol de mantenimiento aparte **[PENDIENTE, PN-11]** |
 | `evento_procesado` | Crece sin límite | Conservar al menos la ventana de reentrega de Pub/Sub y purgar después **[PENDIENTE, PN-11]** |
@@ -98,12 +116,20 @@ Notas:
 
 ## 8. Pendiente antes de desplegar
 
-1. Aprobar PT-03 (modalidad del publicador y del consumidor) y crear el endpoint push en un servicio privado aparte, si se elige push.
-2. Fijar PN-03.P1 (`ALERTA_VENCIMIENTO_DIAS`) y PN-03.P2 (frecuencia de conciliación).
-3. Fijar los parámetros de reintentos, `maxDeliveryAttempts` y retención (PN-11).
-4. Decidir PN-10 (canal de avisos; hoy solo en la aplicación) y PN-02.P1 (quién administra umbrales; hoy solo el administrador, de forma provisional).
-5. Crear temas, suscripciones, cuentas de servicio e IAM según §3. Verificar en real:
+Decisiones ya aprobadas el 2026-12-10: PT-03, PN-03.P1, PN-03.P2, PN-10, PN-02.P1 (umbrales) y PN-06.P1.
+
+1. Aprobar los parámetros de Pub/Sub:
+   - `retryPolicy`;
+   - `maxDeliveryAttempts`;
+   - plazo de confirmación;
+   - hora de la conciliación diaria.
+2. Decidir la retención de `outbox_evento`, `evento_procesado` y alertas cerradas (PN-11). No hay borrados automáticos.
+3. Crear temas, suscripciones (push con OIDC y la de revisión de fallidos), Jobs, Scheduler, cuentas de servicio e IAM según §3, y conceder los roles de BD.
+4. Verificar en real:
    - el token OIDC de la suscripción push;
-   - `X-Serverless-Authorization` y `roles/run.invoker`;
-   - la API REST `topics.publish` con ADC;
+   - que Cloud Run entregue `Authorization` al contenedor;
+   - `roles/run.invoker`;
+   - `topics.publish` con ADC;
+   - la ejecución de Jobs desde Scheduler;
    - el tema de mensajes fallidos.
+5. Pruebas de humo: un movimiento de inventario debe abrir su alerta en menos de 5 minutos más el tiempo de entrega.

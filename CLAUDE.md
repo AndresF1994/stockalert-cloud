@@ -431,7 +431,8 @@ Detalle en `docs/01-alcance.md` §8.8.
 No implementar: **inteligencia artificial en la operación de inventario,
 facturación, historias clínicas ni transferencias logísticas complejas**.
 Excepción acordada el 2026-12-11: el Job separado `ia_precios/` (comparación de
-precios con competidores simulados mediante Gemini, solo lectura de la base). Otras exclusiones sugeridas, aún por
+precios con competidores simulados mediante Gemini). Solo escribe en
+`precio_competidor`; la API alerta cuando el precio de venta supera a la competencia. Otras exclusiones sugeridas, aún por
 validar, están en [docs/01-alcance.md](docs/01-alcance.md).
 
 ## 9. Documentación académica [APROBADO]

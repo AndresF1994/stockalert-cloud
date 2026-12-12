@@ -122,6 +122,10 @@ class Settings(BaseSettings):
     # PN-03.P1 (APROBADO 2026-12-10): aviso de vencimiento desde 30 días antes.
     alerta_vencimiento_dias: int = Field(default=30, ge=0, le=3650)
 
+    # Alerta de precio (2026-12-11): el precio de venta supera al menor precio de
+    # la competencia (extraído por el Job de IA) en más de este porcentaje.
+    umbral_alerta_precio_pct: float = Field(default=10, ge=0, le=1000)
+
     @field_validator("chain_timezone")
     @classmethod
     def _zona_valida(cls, valor: str) -> str:

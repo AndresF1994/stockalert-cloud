@@ -73,3 +73,59 @@ def test_la_base_rechaza_precios_no_positivos(factory, datos: Datos):
         s.execute(text("INSERT INTO precio_venta (presentacion_id, precio_cop) VALUES (:p, 0)"),
                   {"p": datos.acetaminofen})
         s.commit()
+
+
+# --- Alerta de precio frente a la competencia (precios extraídos por el Job de IA) ---
+
+def competidor(factory, pres, nombre, precio, confianza="alta"):  # type: ignore[no-untyped-def]
+    with factory() as s:
+        s.execute(text("INSERT INTO precio_competidor (presentacion_id, competidor, nombre_en_pagina, precio_cop, "
+                       "confianza) VALUES (:p, :c, :n, :v, :k)"),
+                  {"p": pres, "c": nombre, "n": f"Producto en {nombre}", "v": precio, "k": confianza})
+        s.commit()
+
+
+def test_alerta_al_fijar_un_precio_por_encima_de_la_competencia(client, factory, datos: Datos):
+    competidor(factory, datos.acetaminofen, "farmademo-express", 4200)
+    competidor(factory, datos.acetaminofen, "botica-simulada", 3500)
+    competidor(factory, datos.acetaminofen, "tienda-dudosa", 1000, confianza="baja")  # se ignora
+    r = fijar(client, datos.admin, datos.acetaminofen, 5000)
+    assert r.status_code == 200, r.text
+    c = r.json()["competencia"]
+    assert (c["competidor"], c["precio_cop"], c["alerta"]) == ("botica-simulada", 3500, True)
+    assert c["diferencia_pct"] == pytest.approx(42.9)
+    with factory() as s:
+        evento = s.scalar(select(OperacionAuditoria).where(OperacionAuditoria.operacion == "PRECIO_VENTA_FIJADO"))
+    assert evento is not None and evento.detalle["alerta_competencia"] is True
+
+
+def test_sin_alerta_dentro_del_umbral(client, factory, datos: Datos):
+    competidor(factory, datos.acetaminofen, "botica-simulada", 3500)
+    for precio, alerta in ((3500, False), (3850, False), (3851, True), (3000, False)):
+        c = fijar(client, datos.admin, datos.acetaminofen, precio).json()["competencia"]
+        assert c["alerta"] is alerta, precio
+
+
+def test_sin_datos_de_competencia_no_hay_comparacion(client, factory, datos: Datos):
+    competidor(factory, datos.acetaminofen, "tienda-dudosa", 100, confianza="baja")
+    r = fijar(client, datos.admin, datos.acetaminofen, 5000)
+    assert r.status_code == 200 and r.json()["competencia"] is None
+
+
+def test_los_empleados_ven_la_alerta_en_la_consulta(client, factory, datos: Datos):
+    competidor(factory, datos.ibuprofeno, "farmademo-express", 5400)
+    fijar(client, datos.admin, datos.ibuprofeno, 8000)
+    fijar(client, datos.admin, datos.acetaminofen, 12500)
+    for actor in (datos.admin, datos.op_norte):
+        por_id = {p["presentacion_id"]: p for p in client.get("/precios", headers=h(actor)).json()}
+        assert por_id[datos.ibuprofeno]["competencia"]["alerta"] is True
+        assert por_id[datos.acetaminofen]["competencia"] is None
+
+
+def test_la_base_valida_los_precios_de_competidores(factory, datos: Datos):
+    for precio, confianza in ((0, "alta"), (100, "segura")):
+        with factory() as s, pytest.raises(IntegrityError):
+            s.execute(text("INSERT INTO precio_competidor (presentacion_id, competidor, nombre_en_pagina, "
+                           "precio_cop, confianza) VALUES (:p, 'x', 'x', :v, :k)"),
+                      {"p": datos.acetaminofen, "v": precio, "k": confianza})
+            s.commit()

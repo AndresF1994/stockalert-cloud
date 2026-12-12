@@ -138,7 +138,8 @@ uno está en la sección 8.1):
 ### Acordadas (fuera del MVP)
 - Inteligencia artificial **dentro de la operación de inventario** (reservas, movimientos,
   alertas). Excepción acordada el 2026-12-11: el Job separado `ia_precios` compara
-  precios con competidores **simulados** usando Gemini, sin escribir en la base de datos.
+  precios con competidores **simulados** usando Gemini; solo escribe en `precio_competidor`, y
+  la vista Precios alerta cuando el precio de venta supera a la competencia.
 - Facturación.
 - Historias clínicas.
 - Transferencias logísticas complejas.

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from app.models import PrecioVenta
+from app.models import PrecioCompetidor, PrecioVenta
 from ia_precios.comparador import (
     Oferta,
     Presentacion,
@@ -23,7 +23,7 @@ from ia_precios.comparador import (
     resumen_mercado,
     validar_respuesta,
 )
-from ia_precios.main import a_csv, COLUMNAS_DETALLE, ejecutar, leer_catalogo
+from ia_precios.main import a_csv, COLUMNAS_DETALLE, ejecutar, guardar_precios_competidores, leer_catalogo
 from tests.conftest import Datos
 
 CATALOGO = [Presentacion(1, "Acetaminofén · Tableta 500 mg x 10 500 mg", 4000),
@@ -77,7 +77,7 @@ def test_una_pagina_fallida_no_detiene_las_demas():
         return {"productos": [{"nombre_en_pagina": "Ibu", "presentacion_id": 2, "precio_cop": 5000,
                                "confianza": "alta"}]}
     mensajes: list[str] = []
-    filas, resumen, fallidas = ejecutar(
+    filas, resumen, fallidas, _ofertas = ejecutar(
         CATALOGO, {"competidores/rota.html": "<html>", "competidores/buena.html": "<html>"}, modelo, 10,
         log=mensajes.append)
     assert fallidas == ["rota"] and [f["competidor"] for f in filas] == ["buena"]
@@ -98,6 +98,19 @@ def test_lee_catalogo_y_precios_de_postgresql(settings, factory, datos: Datos):
     assert catalogo[datos.ibuprofeno].precio_cop is None
     with factory() as s:
         assert s.scalar(select(PrecioVenta.precio_cop)) == 4000  # solo lectura: nada cambió
+
+
+def test_guarda_y_actualiza_precios_de_competidores(settings, factory, datos: Datos):
+    ofertas = [Oferta("farmademo", "ACE x10", datos.acetaminofen, 4200, "alta"),
+               Oferta("botica", "IBU 400", datos.ibuprofeno, 6900, "media"),
+               Oferta("botica", "Vitamina C", None, 9000, "alta")]  # sin emparejar: no se guarda
+    assert guardar_precios_competidores(settings.database_url, ofertas) == 2
+    # Segunda ejecución: actualiza el precio, sin duplicar filas.
+    assert guardar_precios_competidores(settings.database_url,
+                                        [Oferta("farmademo", "ACE x10", datos.acetaminofen, 3900, "alta")]) == 1
+    with factory() as s:
+        filas = {(f.presentacion_id, f.competidor): f.precio_cop for f in s.scalars(select(PrecioCompetidor))}
+    assert filas == {(datos.acetaminofen, "farmademo"): 3900, (datos.ibuprofeno, "botica"): 6900}
 
 
 def test_paginas_de_competidores_son_simuladas():

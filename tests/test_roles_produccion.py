@@ -25,7 +25,8 @@ from tests.test_autenticacion_bearer import _entorno_limpio, settings_ip  # noqa
 from tests.verificador_simulado import VerificadorSimulado
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "sql" / "roles_produccion.sql"
-ROLES = ("stockalert_api", "stockalert_admin", "stockalert_publicador", "stockalert_consumidor")
+ROLES = ("stockalert_api", "stockalert_admin", "stockalert_publicador", "stockalert_consumidor",
+         "stockalert_ia_precios")
 SOLO_ALTA = {"movimiento", "movimiento_detalle", "bloqueo_existencia", "reserva_historial", "operacion_auditoria",
              "outbox_evento"}
 

@@ -119,6 +119,29 @@ class PrecioVenta(Base):
     )
 
 
+class PrecioCompetidor(Base):
+    """Último precio de un competidor para una presentación, extraído por el Job
+    de IA (ia_precios, Gemini) de páginas de competidores SIMULADAS. Solo lo
+    escribe ese Job; la API lo lee para comparar con el precio de venta."""
+
+    __tablename__ = "precio_competidor"
+
+    presentacion_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("presentacion.id", ondelete="RESTRICT"), primary_key=True
+    )
+    competidor: Mapped[str] = mapped_column(String(120), primary_key=True)
+    nombre_en_pagina: Mapped[str] = mapped_column(String(200))
+    precio_cop: Mapped[int] = mapped_column(Integer)
+    confianza: Mapped[str] = mapped_column(String(10))
+    extraido_en: Mapped[datetime] = marca_tiempo()
+
+    __table_args__ = (
+        CheckConstraint("precio_cop > 0", name="precio_positivo"),
+        CheckConstraint("confianza IN ('alta', 'media', 'baja')", name="confianza_valida"),
+        CheckConstraint("btrim(competidor) <> ''", name="competidor_no_vacio"),
+    )
+
+
 class Lote(Base):
     """PN-07 (APROBADO): identidad = (presentación, fabricante, número de lote).
     La fecha de vencimiento es un atributo; un mismo lote con otra fecha se

@@ -28,19 +28,25 @@ BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'stockalert_consumidor') THEN
         CREATE ROLE stockalert_consumidor NOLOGIN NOINHERIT;
     END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'stockalert_ia_precios') THEN
+        CREATE ROLE stockalert_ia_precios NOLOGIN NOINHERIT;
+    END IF;
 END
 $$;
 
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-GRANT USAGE ON SCHEMA public TO stockalert_api, stockalert_admin, stockalert_publicador, stockalert_consumidor;
+GRANT USAGE ON SCHEMA public TO stockalert_api, stockalert_admin, stockalert_publicador, stockalert_consumidor,
+    stockalert_ia_precios;
 REVOKE ALL ON ALL TABLES IN SCHEMA public
-    FROM stockalert_api, stockalert_admin, stockalert_publicador, stockalert_consumidor;
+    FROM stockalert_api, stockalert_admin, stockalert_publicador, stockalert_consumidor, stockalert_ia_precios;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public
-    FROM stockalert_api, stockalert_admin, stockalert_publicador, stockalert_consumidor;
+    FROM stockalert_api, stockalert_admin, stockalert_publicador, stockalert_consumidor, stockalert_ia_precios;
 
 -- ------------------------------------------------------------ servicio público
 -- Catálogos fijos, sedes e identidades: solo lectura.
 GRANT SELECT ON tipo_movimiento, motivo_ajuste, sede, usuario, asignacion_rol TO stockalert_api;
+-- Precios de la competencia: solo lectura (los escribe el Job de IA).
+GRANT SELECT ON precio_competidor TO stockalert_api;
 -- Tablas con estado: lectura, alta y modificación (nunca borrado).
 GRANT SELECT, INSERT, UPDATE ON
     fabricante, medicamento, presentacion, lote, existencia, stock_minimo, alerta,
@@ -72,3 +78,9 @@ GRANT UPDATE (publicado_en, intentos, siguiente_intento_en, ultimo_error) ON out
 GRANT SELECT ON presentacion, lote, existencia, stock_minimo TO stockalert_consumidor;
 GRANT SELECT, INSERT, UPDATE ON alerta TO stockalert_consumidor;
 GRANT SELECT, INSERT ON evento_procesado TO stockalert_consumidor;
+
+-- ------------------------------------------------------------ Job de IA de precios (ia_precios)
+-- Lee el catálogo y los precios propios; guarda el último precio de cada
+-- competidor. Nunca toca inventario, reservas, alertas ni precios propios.
+GRANT SELECT ON medicamento, presentacion, precio_venta TO stockalert_ia_precios;
+GRANT SELECT, INSERT, UPDATE ON precio_competidor TO stockalert_ia_precios;

@@ -20,7 +20,7 @@ import pytest
 from app.api.seguridad_http import DIRECTORIO_ESTATICOS
 
 JS = DIRECTORIO_ESTATICOS / "js"
-VISTAS_CON_ESCRITURA = ("movimientos", "catalogo", "inventario", "reservas", "alertas", "empleados")
+VISTAS_CON_ESCRITURA = ("movimientos", "catalogo", "inventario", "reservas", "alertas", "empleados", "precios")
 
 
 def sin_comentarios(codigo: str) -> str:

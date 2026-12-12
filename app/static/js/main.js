@@ -15,6 +15,7 @@ import { vistaInventario } from "./vistas/inventario.js";
 import { vistaMovimientos } from "./vistas/movimientos.js";
 import { vistaReservas } from "./vistas/reservas.js";
 import { vistaAlertas } from "./vistas/alertas.js";
+import { vistaPrecios } from "./vistas/precios.js";
 import { vistaEmpleados } from "./vistas/empleados.js";
 import { vistaMiSede, vistaSedes } from "./vistas/sedes.js";
 import { crearVistaSesiones } from "./vistas/sesiones.js";
@@ -91,6 +92,7 @@ const enrutador = crearEnrutador({
     "/movimientos": vistaMovimientos,
     "/reservas": vistaReservas,
     "/alertas": vistaAlertas,
+    "/precios": vistaPrecios,
     "/empleados": vistaEmpleados,
     "/sesiones": crearVistaSesiones({ alCerrarTodas: async () => salir("Se cerraron todas tus sesiones.") }),
   },

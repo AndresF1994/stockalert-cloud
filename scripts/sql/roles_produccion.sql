@@ -44,7 +44,7 @@ GRANT SELECT ON tipo_movimiento, motivo_ajuste, sede, usuario, asignacion_rol TO
 -- Tablas con estado: lectura, alta y modificación (nunca borrado).
 GRANT SELECT, INSERT, UPDATE ON
     fabricante, medicamento, presentacion, lote, existencia, stock_minimo, alerta,
-    reserva, reserva_asignacion, idempotencia, sesion
+    reserva, reserva_asignacion, idempotencia, sesion, precio_venta
 TO stockalert_api;
 -- Trazabilidad y eventos: solo alta (append-only).
 GRANT SELECT, INSERT ON

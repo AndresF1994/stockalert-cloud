@@ -3,13 +3,16 @@
     python -m ia_precios.main
 
 Flujo (una ejecución, normalmente diaria con Cloud Scheduler):
-1. Lee de Cloud SQL, en una transacción de SOLO LECTURA, el catálogo y los
-   precios de venta de la cadena. No escribe nada en la base de datos.
+1. Lee de Cloud SQL, en una transacción de solo lectura, el catálogo y los
+   precios de venta de la cadena.
 2. Descarga del bucket las páginas HTML de los competidores (competidores/*.html).
    Son páginas SIMULADAS: no se hace scraping de sitios reales (términos de uso).
 3. Por cada página, Gemini extrae productos y precios y los empareja con el
    catálogo (salida JSON con esquema). El código valida esa respuesta.
-4. Compara precios y escribe el reporte en el bucket (reportes/): un CSV por
+4. Guarda en la tabla `precio_competidor` el último precio de cada competidor
+   emparejado (lo único que escribe en la base). La aplicación lo usa para
+   alertar cuando el administrador fija un precio por encima de la competencia.
+5. Compara precios y escribe el reporte en el bucket (reportes/): un CSV por
    ejecución, `ultimo.csv` y `resumen.csv`. Las alertas también van al log.
 
 Variables de entorno: DATABASE_URL (secreto), BUCKET_IA, GCP_PROJECT_ID,
@@ -57,6 +60,27 @@ def leer_catalogo(database_url: str) -> list[Presentacion]:
             "WHERE p.activa ORDER BY p.id"
         ).fetchall()
     return [Presentacion(id=f[0], etiqueta=f[1], precio_cop=f[2]) for f in filas]
+
+
+def guardar_precios_competidores(database_url: str, ofertas: list[Oferta]) -> int:
+    """Guarda (o actualiza) el último precio de cada competidor por presentación,
+    en una sola transacción. Solo ofertas emparejadas con el catálogo."""
+    import psycopg
+
+    filas = [(o.presentacion_id, o.competidor[:120], o.nombre_en_pagina[:200], o.precio_cop, o.confianza)
+             for o in ofertas if o.presentacion_id is not None]
+    if not filas:
+        return 0
+    url = database_url.replace("postgresql+psycopg://", "postgresql://", 1)
+    with psycopg.connect(url) as conexion, conexion.cursor() as cursor:
+        cursor.executemany(
+            "INSERT INTO precio_competidor (presentacion_id, competidor, nombre_en_pagina, precio_cop, confianza) "
+            "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (presentacion_id, competidor) DO UPDATE SET "
+            "nombre_en_pagina = EXCLUDED.nombre_en_pagina, precio_cop = EXCLUDED.precio_cop, "
+            "confianza = EXCLUDED.confianza, extraido_en = clock_timestamp()",
+            filas,
+        )
+    return len(filas)
 
 
 class Nube:
@@ -113,7 +137,8 @@ def a_csv(filas: list[dict], columnas: list[str]) -> str:
 
 
 def ejecutar(catalogo: list[Presentacion], paginas: dict[str, str], preguntar: Callable[[str], object],
-             umbral_pct: float, log: Callable[[str], None] = print) -> tuple[list[dict], list[dict], list[str]]:
+             umbral_pct: float, log: Callable[[str], None] = print
+             ) -> tuple[list[dict], list[dict], list[str], list[Oferta]]:
     """Orquesta extracción, validación y comparación. Una página que falla no
     detiene las demás: se registra y se informa al final."""
     ids = {p.id for p in catalogo}
@@ -138,7 +163,7 @@ def ejecutar(catalogo: list[Presentacion], paginas: dict[str, str], preguntar: C
         if f["alerta"] == "SI":
             log(f"ALERTA PRECIO: {f['producto']} — nuestro ${f['nuestro_precio']:,} vs {f['competidor']} "
                 f"${f['precio_competidor']:,} (+{f['diferencia_pct']}%)")
-    return filas, resumen_mercado(catalogo, filas), fallidas
+    return filas, resumen_mercado(catalogo, filas), fallidas, ofertas
 
 
 def main() -> int:
@@ -153,7 +178,9 @@ def main() -> int:
     if not paginas:
         print(f"No hay páginas en gs://{bucket}/{PREFIJO_PAGINAS}")
         return 1
-    filas, resumen, fallidas = ejecutar(catalogo, paginas, nube.preguntar, umbral)
+    filas, resumen, fallidas, ofertas = ejecutar(catalogo, paginas, nube.preguntar, umbral)
+    guardados = guardar_precios_competidores(os.environ["DATABASE_URL"], ofertas)
+    print(f"Precios de competidores guardados en la base: {guardados}.")
     marca = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     detalle = a_csv(filas, COLUMNAS_DETALLE)
     nube.escribir(f"{PREFIJO_REPORTES}reporte-{marca}.csv", detalle)

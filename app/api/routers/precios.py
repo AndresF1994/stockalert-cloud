@@ -12,8 +12,8 @@ router = APIRouter(prefix="/precios", tags=["precios"])
 
 @router.get("", response_model=list[PrecioLeer],
             responses={401: {"model": ErrorLeer, "description": "Usuario no autenticado"}})
-def listar_precios(session: SessionDep, _actor: ActorDep):
-    return [PrecioLeer.model_validate(p) for p in precios.listar_precios(session)]
+def listar_precios(session: SessionDep, _actor: ActorDep, settings: SettingsDep):
+    return precios.listar_precios(session, settings.umbral_alerta_precio_pct)
 
 
 @router.put("/{presentacion_id}", response_model=PrecioLeer,
@@ -21,4 +21,5 @@ def listar_precios(session: SessionDep, _actor: ActorDep):
                        404: {"model": ErrorLeer, "description": "Presentación inexistente"}})
 def fijar_precio(presentacion_id: int, datos: PrecioFijar, actor: ActorDep, settings: SettingsDep,
                  factory: FactoryDep):
-    return escribir(settings, factory, lambda s, _r: precios.fijar_precio(s, actor, presentacion_id, datos.precio_cop))
+    return escribir(settings, factory, lambda s, _r: precios.fijar_precio(
+        s, actor, presentacion_id, datos.precio_cop, settings.umbral_alerta_precio_pct))

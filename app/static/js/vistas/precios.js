@@ -6,7 +6,15 @@ import { aviso, campo, catalogoBasico, entrada, formulario, mostrarError, select
 import { el, fechaHora, reemplazar } from "../dom.js";
 import { esAdministrador } from "../estado.js";
 import { registrar } from "../escritura.js";
-import { construirPrecio, formatearPrecio } from "../precios-datos.js";
+import { construirPrecio, formatearDiferencia, formatearPrecio, mensajePrecioGuardado, textoCompetencia }
+  from "../precios-datos.js";
+
+function distintivoAlerta(competencia) {
+  if (!competencia) return "—";
+  return competencia.alerta
+    ? el("span", { clase: "estado estado--vencido" }, "⚠ Por encima de la competencia")
+    : el("span", { clase: "estado" }, "OK");
+}
 
 export async function vistaPrecios(contenedor) {
   const titulo = el("h1", {}, "Precios de venta");
@@ -29,6 +37,9 @@ export async function vistaPrecios(contenedor) {
         { titulo: "Presentación", valor: (p) => etiquetas.get(p.id) ?? p.id },
         { titulo: "Precio", valor: (p) => formatearPrecio(precios.get(p.id)?.precio_cop) },
         { titulo: "Actualizado", valor: (p) => (precios.has(p.id) ? fechaHora(precios.get(p.id).actualizado_en) : "Sin precio") },
+        { titulo: "Mejor precio competencia", valor: (p) => textoCompetencia(precios.get(p.id)?.competencia) },
+        { titulo: "Diferencia", valor: (p) => formatearDiferencia(precios.get(p.id)?.competencia) },
+        { titulo: "Alerta", valor: (p) => distintivoAlerta(precios.get(p.id)?.competencia) },
       ],
       filas: catalogo.presentaciones,
       vacio: "No hay presentaciones en el catálogo.",
@@ -59,12 +70,14 @@ export async function vistaPrecios(contenedor) {
         const r = await api.put(ruta, cuerpo);
         form.reset();
         return r;
-      }, recargarPrecios, (r) => `Precio guardado: ${formatearPrecio(r.precio_cop)}.`);
+      }, recargarPrecios, mensajePrecioGuardado);
     },
   }) : aviso("Solo el administrador global define los precios.");
 
   reemplazar(contenedor, titulo,
-    aviso("Precio único para las tres sedes de la cadena."),
+    aviso("Precio único para las tres sedes de la cadena. Los precios de la competencia los extrae "
+      + "la IA (Gemini) de páginas de competidores simulados; hay alerta si tu precio supera al más bajo "
+      + "por encima del umbral configurado."),
     formPrecio, zonaPrecios);
   await cargar();
 }

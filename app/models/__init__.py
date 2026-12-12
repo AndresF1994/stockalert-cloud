@@ -1,7 +1,7 @@
 """Modelos ORM. Importarlos aquí registra todas las tablas en Base.metadata."""
 
 from app.models.base import Base
-from app.models.catalogo import Fabricante, Lote, Medicamento, PrecioVenta, Presentacion, Sede
+from app.models.catalogo import Fabricante, Lote, Medicamento, PrecioCompetidor, PrecioVenta, Presentacion, Sede
 from app.models.inventario import (
     BloqueoExistencia,
     Existencia,
@@ -37,6 +37,7 @@ __all__ = [
     "MovimientoDetalle",
     "OperacionAuditoria",
     "OutboxEvento",
+    "PrecioCompetidor",
     "PrecioVenta",
     "Presentacion",
     "Reserva",

@@ -46,7 +46,8 @@ def test_la_vista_solo_consulta_y_fija_precios():
 PRUEBAS_NODE = r"""
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { construirPrecio, formatearPrecio } from "./js/precios-datos.js";
+import { construirPrecio, formatearDiferencia, formatearPrecio, mensajePrecioGuardado, textoCompetencia }
+  from "./js/precios-datos.js";
 
 test("PrecioFijar: entero de 1 a 100.000.000", () => {
   assert.deepEqual(construirPrecio(" 12500 "), { precio_cop: 12500 });
@@ -61,6 +62,19 @@ test("formato en pesos sin decimales", () => {
   assert.equal(formatearPrecio(undefined), "—");
   assert.equal(formatearPrecio(1.5), "—");
 });
+
+test("comparación con la competencia y mensaje de alerta", () => {
+  const c = { competidor: "botica-simulada", precio_cop: 3500, diferencia_pct: 42.9, alerta: true };
+  assert.equal(formatearDiferencia(c), "+42,9 %");
+  assert.equal(formatearDiferencia({ ...c, diferencia_pct: -3 }), "−3 %");
+  assert.equal(formatearDiferencia(null), "—");
+  assert.match(textoCompetencia(c), /3\.500 \(botica-simulada\)/);
+  assert.equal(textoCompetencia(null), "Sin datos");
+  assert.match(mensajePrecioGuardado({ precio_cop: 5000, competencia: c }), /ALERTA.*\+42,9 %.*botica-simulada/);
+  assert.match(mensajePrecioGuardado({ precio_cop: 3500, competencia: { ...c, diferencia_pct: 0, alerta: false } }),
+    /Sin alerta/);
+  assert.match(mensajePrecioGuardado({ precio_cop: 3500, competencia: null }), /Aún no hay precios/);
+});
 """
 
 
@@ -74,4 +88,4 @@ def test_logica_de_precios_con_node(tmp_path: Path):
     r = subprocess.run([node, "--test", "--test-reporter=tap", "precios.test.mjs"], cwd=tmp_path,
                        capture_output=True, text=True, timeout=120, encoding="utf-8")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert re.search(r"# pass 2\b", r.stdout) and re.search(r"# fail 0\b", r.stdout), r.stdout
+    assert re.search(r"# pass 3\b", r.stdout) and re.search(r"# fail 0\b", r.stdout), r.stdout

@@ -26,7 +26,7 @@ TABLAS_ESPERADAS = {
     "asignacion_rol", "tipo_movimiento", "motivo_ajuste", "movimiento", "movimiento_detalle",
     "bloqueo_existencia", "reserva", "reserva_asignacion", "reserva_historial",
     "operacion_auditoria", "idempotencia", "outbox_evento", "stock_minimo", "alerta",
-    "precio_venta",
+    "precio_venta", "precio_competidor",
 }
 
 

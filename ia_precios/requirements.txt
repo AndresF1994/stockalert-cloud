@@ -1,0 +1,5 @@
+# Dependencias del Job de comparación de precios con IA (imagen propia, separada de la API).
+# Gemini y Cloud Storage se llaman por REST con google-auth: sin SDK adicional.
+psycopg[binary]==3.3.10
+google-auth==2.43.0
+requests==2.32.5

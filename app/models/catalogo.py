@@ -9,6 +9,7 @@ from sqlalchemy import (
     Date,
     ForeignKey,
     Index,
+    Integer,
     String,
     UniqueConstraint,
     true,
@@ -97,6 +98,24 @@ class Presentacion(Base):
         UniqueConstraint("medicamento_id", "descripcion"),
         CheckConstraint("btrim(descripcion) <> ''", name="descripcion_no_vacia"),
         CheckConstraint("btrim(unidad) <> ''", name="unidad_no_vacia"),
+    )
+
+
+class PrecioVenta(Base):
+    """Precio de venta vigente de una presentación, ÚNICO para toda la cadena
+    (decisión del equipo, 2026-12-11). Pesos colombianos enteros. Lo fija solo
+    el administrador global; no se borra (el rol de BD no tiene DELETE)."""
+
+    __tablename__ = "precio_venta"
+
+    presentacion_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("presentacion.id", ondelete="RESTRICT"), primary_key=True
+    )
+    precio_cop: Mapped[int] = mapped_column(Integer)
+    actualizado_en: Mapped[datetime] = marca_tiempo()
+
+    __table_args__ = (
+        CheckConstraint("precio_cop > 0", name="precio_positivo"),
     )
 
 

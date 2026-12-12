@@ -267,6 +267,8 @@ def test_estructura_del_frontend():
                  # F5-3
                  "js/componentes.js", "js/escritura.js", "js/idempotencia.js", "js/movimientos-datos.js", "js/reservas-datos.js", "js/vistas/reservas.js", "js/alertas-datos.js", "js/vistas/alertas.js", "js/empleados-datos.js", "js/vistas/empleados.js", "js/vistas/catalogo.js",
                  "js/vistas/inventario.js", "js/vistas/movimientos.js",
+                 # Precios de venta
+                 "js/precios-datos.js", "js/vistas/precios.js",
                  "vendor/firebase/13.5.0/firebase-app.js", "vendor/firebase/13.5.0/firebase-auth.js"}
     presentes = {p.relative_to(DIRECTORIO_ESTATICOS).as_posix() for p in DIRECTORIO_ESTATICOS.rglob("*") if p.is_file()}
     assert presentes == esperados
